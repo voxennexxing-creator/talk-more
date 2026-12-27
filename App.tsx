@@ -1,217 +1,664 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
+  TouchableOpacity,
   StyleSheet,
   StatusBar,
-  TouchableOpacity,
-  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 
+import {
+  getAuth,
+  onAuthStateChanged,
+  signInWithPhoneNumber,
+} from '@react-native-firebase/auth';
+
+type Screen = 'welcome' | 'phone' | 'code' | 'verified';
+
 export default function App() {
-  const [screen, setScreen] = useState('welcome');
+  const [screen, setScreen] = useState<Screen>('welcome');
   const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const [confirmation, setConfirmation] = useState<any>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(getAuth(), user => {
+      if (user) {
+        setVerifiedPhone(user.phoneNumber || '');
+        setScreen('verified');
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  const getErrorMessage = (err: any) => {
+    switch (err?.code) {
+      case 'auth/invalid-phone-number':
+        return 'That phone number is invalid. Check it and try again.';
+      case 'auth/too-many-requests':
+        return 'Too many attempts. Please try again later.';
+      case 'auth/invalid-verification-code':
+        return 'That code is incorrect. Please check it.';
+      case 'auth/session-expired':
+        return 'Your code has expired. Request a new one.';
+      case 'auth/app-not-authorized':
+        return 'This Android app is not authorised in Firebase yet.';
+      default:
+        return 'Something went wrong. Please try again.';
+    }
+  };
+
+  const sendCode = async () => {
+    const digits = phone.replace(/\D/g, '');
+
+    if (digits.length !== 10) {
+      setError('Enter your 10-digit Nigerian mobile number.');
+      return;
+    }
+
+    const fullNumber = '+234' + digits;
+
+    setLoading(true);
+    setError('');
+
+    try {
+      const result = await signInWithPhoneNumber(
+        getAuth(),
+        fullNumber
+      );
+
+      setConfirmation(result);
+      setVerifiedPhone(fullNumber);
+      setCode('');
+      setScreen('code');
+    } catch (err: any) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyCode = async () => {
+    if (code.trim().length !== 6) {
+      setError('Enter the 6-digit verification code.');
+      return;
+    }
+
+    if (!confirmation) {
+      setError('Please request a new verification code.');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+
+    try {
+      const result = await confirmation.confirm(code.trim());
+      setVerifiedPhone(result.user.phoneNumber || verifiedPhone);
+      setScreen('verified');
+    } catch (err: any) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resendCode = async () => {
+    setLoading(true);
+    setError('');
+
+    try {
+      const result = await signInWithPhoneNumber(
+        getAuth(),
+        verifiedPhone
+      );
+
+      setConfirmation(result);
+      setCode('');
+      setError('A new code has been requested.');
+    } catch (err: any) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const goBack = () => {
+    setError('');
+    if (screen === 'code') {
+      setScreen('phone');
+    } else {
+      setScreen('welcome');
+    }
+  };
+
+  const PrimaryButton = ({
+    title,
+    onPress,
+    disabled = false,
+  }: {
+    title: string;
+    onPress: () => void;
+    disabled?: boolean;
+  }) => (
+    <TouchableOpacity
+      style={[styles.primaryButton, disabled && styles.disabled]}
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.8}
+    >
+      {loading ? (
+        <ActivityIndicator color="#090B12" />
+      ) : (
+        <Text style={styles.primaryButtonText}>{title}</Text>
+      )}
+    </TouchableOpacity>
+  );
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <StatusBar barStyle="light-content" backgroundColor="#090B12" />
 
-      {screen === 'welcome' ? (
-        <>
-          <Text style={styles.logo}>talk more.</Text>
-          <Text style={styles.tagline}>
-            More than messaging.
-          </Text>
-
-          <View style={styles.hero}>
-            <Text style={styles.heading}>
-              Your world.{'\n'}Your people.
-            </Text>
-            <Text style={styles.description}>
-              Connect, play, discover and share
-              your world with people who matter.
-            </Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.topBar}>
+          <View style={styles.brand}>
+            <View style={styles.brandIcon}>
+              <Text style={styles.brandIconText}>t.</Text>
+            </View>
+            <Text style={styles.brandName}>talk more</Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.button}
-            onPress={() => setScreen('register')}
-          >
-            <Text style={styles.buttonText}>
-              Get started
-            </Text>
-          </TouchableOpacity>
+          {screen !== 'welcome' && screen !== 'verified' && (
+            <TouchableOpacity onPress={goBack}>
+              <Text style={styles.backText}>← Back</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-          <Text style={styles.footer}>
-            A new way to connect.
-          </Text>
-        </>
-      ) : (
-        <>
-          <TouchableOpacity
-            onPress={() => setScreen('welcome')}
-          >
-            <Text style={styles.back}>← Back</Text>
-          </TouchableOpacity>
+        {screen === 'welcome' && (
+          <View style={styles.welcome}>
+            <View style={styles.visual}>
+              <View style={styles.orbitOuter} />
+              <View style={styles.orbitInner} />
+              <View style={styles.visualCore}>
+                <Text style={styles.visualLetter}>t.</Text>
+              </View>
+              <View style={styles.floatOne}>
+                <Text style={styles.floatText}>✦</Text>
+              </View>
+              <View style={styles.floatTwo}>
+                <Text style={styles.floatText}>•••</Text>
+              </View>
+            </View>
 
-          <View style={styles.registration}>
-            <Text style={styles.heading}>
-              Let's get{'\n'}you connected.
+            <View>
+              <Text style={styles.eyebrow}>
+                A DIFFERENT KIND OF CONNECTION
+              </Text>
+              <Text style={styles.heroTitle}>
+                More than{'\n'}
+                <Text style={styles.accent}>messaging.</Text>
+              </Text>
+              <Text style={styles.description}>
+                Your conversations, your people,
+                your interests. All in one place.
+              </Text>
+            </View>
+
+            <View style={styles.bottomArea}>
+              <PrimaryButton
+                title="Get started  →"
+                onPress={() => setScreen('phone')}
+              />
+              <Text style={styles.legal}>
+                By continuing, you agree to use TALK MORE
+                respectfully and responsibly.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {screen === 'phone' && (
+          <View style={styles.form}>
+            <View style={styles.stepLabel}>
+              <View style={styles.stepDot} />
+              <Text style={styles.eyebrow}>01 — YOUR NUMBER</Text>
+            </View>
+
+            <Text style={styles.title}>
+              Let's get{'\n'}connected.
             </Text>
 
             <Text style={styles.description}>
-              Enter your phone number to create
-              your TALK MORE account.
+              Enter your mobile number. We'll send
+              you a code to verify it's yours.
             </Text>
 
-            <Text style={styles.label}>
-              PHONE NUMBER
+            <Text style={styles.fieldLabel}>PHONE NUMBER</Text>
+
+            <View style={styles.phoneInput}>
+              <Text style={styles.countryCode}>🇳🇬 +234</Text>
+              <View style={styles.inputDivider} />
+              <TextInput
+                style={styles.input}
+                placeholder="801 234 5678"
+                placeholderTextColor="#686B78"
+                keyboardType="phone-pad"
+                maxLength={10}
+                value={phone}
+                onChangeText={value =>
+                  setPhone(value.replace(/\D/g, ''))
+                }
+              />
+            </View>
+
+            {error !== '' && (
+              <Text style={styles.error}>{error}</Text>
+            )}
+
+            <PrimaryButton
+              title="Send verification code  →"
+              onPress={sendCode}
+              disabled={loading || phone.length !== 10}
+            />
+
+            <Text style={styles.legal}>
+              You may receive an SMS message. Standard
+              messaging charges may apply.
+            </Text>
+          </View>
+        )}
+
+        {screen === 'code' && (
+          <View style={styles.form}>
+            <View style={styles.stepLabel}>
+              <View style={styles.stepDot} />
+              <Text style={styles.eyebrow}>02 — VERIFICATION</Text>
+            </View>
+
+            <Text style={styles.title}>
+              Check your{'\n'}messages.
+            </Text>
+
+            <Text style={styles.description}>
+              Enter the 6-digit code sent to
+              {' '}{verifiedPhone}.
+            </Text>
+
+            <Text style={styles.fieldLabel}>
+              VERIFICATION CODE
             </Text>
 
             <TextInput
-              style={styles.input}
-              placeholder="+234 800 000 0000"
-              placeholderTextColor="#777780"
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
+              style={styles.codeInput}
+              placeholder="000000"
+              placeholderTextColor="#686B78"
+              keyboardType="number-pad"
+              maxLength={6}
+              value={code}
+              onChangeText={value => {
+                setCode(value.replace(/\D/g, ''));
+                setError('');
+              }}
+            />
+
+            {error !== '' && (
+              <Text style={styles.error}>{error}</Text>
+            )}
+
+            <PrimaryButton
+              title="Verify number  →"
+              onPress={verifyCode}
+              disabled={loading || code.length !== 6}
             />
 
             <TouchableOpacity
-              style={[
-                styles.button,
-                phone.trim().length < 7 && styles.disabled
-              ]}
-              disabled={phone.trim().length < 7}
-              onPress={() => setScreen('next')}
+              style={styles.resend}
+              onPress={resendCode}
+              disabled={loading}
             >
-              <Text style={styles.buttonText}>
-                Continue
+              <Text style={styles.resendText}>
+                Didn't receive a code? Resend
               </Text>
             </TouchableOpacity>
+          </View>
+        )}
 
-            <Text style={styles.note}>
-              We'll explain phone verification
-              before sending any code.
+        {screen === 'verified' && (
+          <View style={styles.verified}>
+            <View style={styles.successCircle}>
+              <Text style={styles.successCheck}>✓</Text>
+            </View>
+
+            <Text style={styles.eyebrow}>VERIFICATION COMPLETE</Text>
+
+            <Text style={styles.title}>
+              You're{'\n'}
+              <Text style={styles.accent}>connected.</Text>
+            </Text>
+
+            <Text style={styles.description}>
+              Your phone number has been verified successfully.
+            </Text>
+
+            <View style={styles.verifiedCard}>
+              <Text style={styles.fieldLabel}>VERIFIED NUMBER</Text>
+              <Text style={styles.verifiedNumber}>
+                {verifiedPhone}
+              </Text>
+              <Text style={styles.verifiedStatus}>
+                ✓  Confirmed by Firebase
+              </Text>
+            </View>
+
+            <Text style={styles.legal}>
+              Your TALK MORE account is authenticated.
+              Profile creation is our next development stage.
             </Text>
           </View>
-        </>
-      )}
-
-      {screen === 'next' && (
-        <View style={styles.overlay}>
-          <Text style={styles.heading}>
-            You're on your way!
-          </Text>
-          <Text style={styles.description}>
-            Phone number: {phone}{'\n\n'}
-            Our next step is setting up secure
-            phone verification.
-          </Text>
-          <TouchableOpacity
-            style={styles.button}
-            onPress={() => setScreen('register')}
-          >
-            <Text style={styles.buttonText}>
-              Go back
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-    </View>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#09090D',
-    paddingHorizontal: 28,
-    paddingTop: 90,
-    paddingBottom: 35,
+    backgroundColor: '#090B12',
   },
-  logo: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: '800',
-    letterSpacing: -1.5,
+  scroll: {
+    flexGrow: 1,
+    paddingHorizontal: 26,
+    paddingTop: 62,
+    paddingBottom: 30,
   },
-  tagline: {
-    color: '#85858F',
-    fontSize: 13,
-    marginTop: 5,
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
-  hero: {
-    flex: 1,
+  brand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  brandIcon: {
+    width: 35,
+    height: 35,
+    borderRadius: 12,
+    backgroundColor: '#A69BFF',
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  heading: {
-    color: '#FFFFFF',
-    fontSize: 43,
+  brandIconText: {
+    color: '#090B12',
+    fontSize: 23,
+    fontWeight: '900',
+  },
+  brandName: {
+    color: '#F6F5FF',
+    fontSize: 19,
     fontWeight: '800',
-    letterSpacing: -2,
-    lineHeight: 52,
+    letterSpacing: -0.7,
+  },
+  backText: {
+    color: '#B7B3D5',
+    fontSize: 14,
+  },
+  welcome: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingTop: 30,
+  },
+  visual: {
+    height: 300,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbitOuter: {
+    position: 'absolute',
+    width: 255,
+    height: 255,
+    borderRadius: 130,
+    borderWidth: 1,
+    borderColor: '#33304C',
+  },
+  orbitInner: {
+    position: 'absolute',
+    width: 190,
+    height: 190,
+    borderRadius: 100,
+    borderWidth: 1,
+    borderColor: '#514B78',
+  },
+  visualCore: {
+    width: 112,
+    height: 112,
+    borderRadius: 34,
+    backgroundColor: '#A69BFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '-8deg' }],
+  },
+  visualLetter: {
+    color: '#090B12',
+    fontSize: 67,
+    fontWeight: '900',
+  },
+  floatOne: {
+    position: 'absolute',
+    top: 42,
+    right: 45,
+    width: 48,
+    height: 48,
+    borderRadius: 17,
+    backgroundColor: '#24213B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatTwo: {
+    position: 'absolute',
+    bottom: 42,
+    left: 38,
+    width: 57,
+    height: 48,
+    borderRadius: 17,
+    backgroundColor: '#24213B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatText: {
+    color: '#B8AEFF',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  eyebrow: {
+    color: '#A69BFF',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 19,
+  },
+  heroTitle: {
+    color: '#F7F6FF',
+    fontSize: 53,
+    lineHeight: 58,
+    fontWeight: '900',
+    letterSpacing: -2.8,
+  },
+  accent: {
+    color: '#A69BFF',
   },
   description: {
-    color: '#A0A0AA',
-    fontSize: 16,
-    lineHeight: 25,
-    marginTop: 20,
+    color: '#A2A2B1',
+    fontSize: 15,
+    lineHeight: 24,
+    marginTop: 17,
+    maxWidth: 320,
   },
-  button: {
-    backgroundColor: '#FFFFFF',
-    padding: 19,
-    borderRadius: 16,
+  bottomArea: {
+    paddingTop: 32,
+  },
+  primaryButton: {
+    minHeight: 58,
+    backgroundColor: '#A69BFF',
+    borderRadius: 17,
     alignItems: 'center',
-    marginTop: 30,
-  },
-  buttonText: {
-    color: '#09090D',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  footer: {
-    color: '#666670',
-    textAlign: 'center',
-    marginTop: 22,
-    fontSize: 12,
-  },
-  back: {
-    color: '#FFFFFF',
-    fontSize: 17,
-  },
-  registration: {
-    flex: 1,
     justifyContent: 'center',
+    marginTop: 28,
   },
-  label: {
-    color: '#A0A0AA',
-    fontSize: 12,
-    marginTop: 35,
-    marginBottom: 12,
-    letterSpacing: 1,
-  },
-  input: {
-    backgroundColor: '#191920',
-    borderRadius: 14,
-    padding: 18,
-    color: '#FFFFFF',
-    fontSize: 17,
-    borderWidth: 1,
-    borderColor: '#33333D',
+  primaryButtonText: {
+    color: '#090B12',
+    fontSize: 15,
+    fontWeight: '900',
   },
   disabled: {
-    opacity: 0.4,
+    opacity: 0.45,
   },
-  note: {
-    color: '#777780',
-    fontSize: 12,
+  legal: {
+    color: '#777988',
+    fontSize: 11,
+    lineHeight: 18,
     textAlign: 'center',
-    marginTop: 20,
+    marginTop: 19,
   },
-  overlay: {
+  form: {
     flex: 1,
     justifyContent: 'center',
+    paddingBottom: 35,
+  },
+  stepLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 22,
+  },
+  stepDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 5,
+    backgroundColor: '#A69BFF',
+    marginRight: 9,
+  },
+  title: {
+    color: '#F7F6FF',
+    fontSize: 46,
+    lineHeight: 51,
+    fontWeight: '900',
+    letterSpacing: -2.2,
+  },
+  fieldLabel: {
+    color: '#A2A2B1',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.7,
+    marginTop: 38,
+    marginBottom: 13,
+  },
+  phoneInput: {
+    minHeight: 65,
+    backgroundColor: '#151722',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#303143',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+  },
+  countryCode: {
+    color: '#F6F5FF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  inputDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: '#424354',
+    marginHorizontal: 13,
+  },
+  input: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 17,
+    paddingVertical: 12,
+  },
+  codeInput: {
+    backgroundColor: '#151722',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#303143',
+    color: '#FFFFFF',
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: 12,
+    textAlign: 'center',
+    padding: 18,
+  },
+  error: {
+    color: '#FF8C9B',
+    fontSize: 12,
+    marginTop: 12,
+  },
+  resend: {
+    alignItems: 'center',
+    marginTop: 24,
+  },
+  resendText: {
+    color: '#B8AEFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  verified: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingBottom: 50,
+  },
+  successCircle: {
+    width: 75,
+    height: 75,
+    borderRadius: 40,
+    backgroundColor: '#A69BFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 35,
+  },
+  successCheck: {
+    color: '#090B12',
+    fontSize: 39,
+    fontWeight: '900',
+  },
+  verifiedCard: {
+    backgroundColor: '#151722',
+    borderWidth: 1,
+    borderColor: '#303143',
+    borderRadius: 17,
+    padding: 20,
+    marginTop: 32,
+  },
+  verifiedNumber: {
+    color: '#F7F6FF',
+    fontSize: 19,
+    fontWeight: '800',
+  },
+  verifiedStatus: {
+    color: '#A69BFF',
+    fontSize: 12,
+    marginTop: 12,
   },
 });
