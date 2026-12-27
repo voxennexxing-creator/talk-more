@@ -10,7 +10,9 @@ import {
   ScrollView,
   ActivityIndicator,
   Share,
-  Alert,
+  TextInput,
+  Modal,
+  Keyboard,
 } from 'react-native';
 
 import { BlurView } from 'expo-blur';
@@ -43,6 +45,7 @@ GoogleSignin.configure({
 });
 
 type Tab = 'Home' | 'Chats' | 'Explore' | 'Profile';
+type Overlay = 'none' | 'menu' | 'profile' | 'notice';
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
@@ -52,7 +55,13 @@ export default function App() {
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState<Tab>('Home');
 
+  const [overlay, setOverlay] = useState<Overlay>('none');
+  const [searchText, setSearchText] = useState('');
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeMessage, setNoticeMessage] = useState('');
+
   // CREATE PERMANENT TALK MORE PROFILE
+
   const createTalkMoreProfile = async (firebaseUser: any) => {
     const db = getFirestore();
     const userRef = doc(db, 'users', firebaseUser.uid);
@@ -115,16 +124,25 @@ export default function App() {
     throw new Error('Could not generate a unique Talk ID.');
   };
 
+  // CUSTOM NOTICE
+
+  const showNotice = (title: string, message: string) => {
+    setNoticeTitle(title);
+    setNoticeMessage(message);
+    setOverlay('notice');
+  };
+
   // COPY TALK ID
+
   const handleCopyTalkId = () => {
     if (!talkId) return;
 
     Clipboard.setString(talkId);
-
-    Alert.alert('Copied!', `${talkId} copied successfully.`);
+    showNotice('Copied successfully', `${talkId} is now on your clipboard.`);
   };
 
   // SHARE TALK ID
+
   const handleShareTalkId = async () => {
     if (!talkId) return;
 
@@ -133,11 +151,12 @@ export default function App() {
         message: `Find me on TALK MORE!\n\nMy Talk ID is: ${talkId}`,
       });
     } catch {
-      Alert.alert('Unable to share', 'Please try again.');
+      showNotice('Unable to share', 'Please try again.');
     }
   };
 
   // AUTHENTICATION LISTENER
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(
       getAuth(),
@@ -171,6 +190,7 @@ export default function App() {
   }, []);
 
   // GOOGLE SIGN-IN
+
   const handleGoogleSignIn = async () => {
     setLoading(true);
     setError('');
@@ -211,6 +231,7 @@ export default function App() {
   };
 
   // SIGN OUT
+
   const handleSignOut = async () => {
     setLoading(true);
 
@@ -218,17 +239,35 @@ export default function App() {
       await GoogleSignin.signOut();
       await signOut(getAuth());
       setActiveTab('Home');
+      setOverlay('none');
     } catch {
-      Alert.alert('Error', 'Unable to sign out.');
+      showNotice('Sign out failed', 'Please try again.');
     } finally {
       setLoading(false);
     }
+  };
+
+  // SEARCH ACTION
+
+  const handleSearch = () => {
+    Keyboard.dismiss();
+
+    if (!searchText.trim()) {
+      showNotice('Find your people', 'Enter a Talk ID to search for someone.');
+      return;
+    }
+
+    showNotice(
+      'Talk ID search',
+      'The search interface is ready for the next development step. We will connect it to Firebase so you can find people by their Talk ID.'
+    );
   };
 
   const firstName =
     user?.displayName?.trim()?.split(' ')[0] || 'there';
 
   // GLASS PANEL
+
   const GlassPanel = ({
     children,
     style,
@@ -257,7 +296,8 @@ export default function App() {
     </View>
   );
 
-  // BACKGROUND ATMOSPHERE
+  // BACKGROUND
+
   const Background = () => (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       <View style={styles.redGlowTop} />
@@ -289,6 +329,7 @@ export default function App() {
   );
 
   // LOGIN SCREEN
+
   if (!user) {
     return (
       <View style={styles.container}>
@@ -303,12 +344,19 @@ export default function App() {
             <View style={styles.logo}>
               <Text style={styles.logoText}>t.</Text>
             </View>
-            <Text style={styles.brandName}>TALK MORE</Text>
+
+            <View>
+              <Text style={styles.brandName}>TALK MORE</Text>
+              <Text style={styles.brandSubtitle}>
+                YOUR SOCIAL UNIVERSE
+              </Text>
+            </View>
           </View>
 
           <View style={styles.loginVisual}>
             <View style={styles.loginOrbOuter} />
             <View style={styles.loginOrbMiddle} />
+
             <View style={styles.loginOrbInner}>
               <LinearGradient
                 colors={['#FF879B', '#E83D59', '#74162D']}
@@ -331,7 +379,8 @@ export default function App() {
 
           <Text style={styles.loginDescription}>
             Your people. Your conversations.
-            {'\n'}Your world, all in one place.
+            {'\n'}
+            Your world, all in one place.
           </Text>
 
           <GlassPanel style={styles.loginCard}>
@@ -368,6 +417,7 @@ export default function App() {
   }
 
   // MAIN DASHBOARD
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#08090E" />
@@ -376,8 +426,10 @@ export default function App() {
       <ScrollView
         contentContainerStyle={styles.dashboardContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {/* HEADER */}
+
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <View style={styles.logoSmall}>
@@ -393,20 +445,16 @@ export default function App() {
           </View>
 
           <TouchableOpacity
-            style={styles.notificationButton}
-            onPress={() =>
-              Alert.alert(
-                'Notifications',
-                'Your notification centre is coming soon.'
-              )
-            }
+            style={styles.menuButton}
+            activeOpacity={0.75}
+            onPress={() => setOverlay('menu')}
           >
-            <Text style={styles.notificationIcon}>♧</Text>
-            <View style={styles.notificationDot} />
+            <Text style={styles.menuDots}>•••</Text>
           </TouchableOpacity>
         </View>
 
         {/* GREETING */}
+
         <View style={styles.greetingSection}>
           <Text style={styles.greetingSmall}>
             YOUR WORLD, YOUR PEOPLE
@@ -417,222 +465,122 @@ export default function App() {
           </Text>
 
           <Text style={styles.greetingSubtitle}>
-            Every connection starts somewhere.
+            Your conversations belong here.
           </Text>
         </View>
 
-        {/* FEATURED LIQUID GLASS PANEL */}
-        <GlassPanel style={styles.featuredCard}>
-          <View style={styles.featuredContent}>
-            <View style={styles.featuredTop}>
-              <View>
-                <Text style={styles.featuredEyebrow}>
-                  THE ART OF CONNECTION
-                </Text>
+        {/* MESSAGES DASHBOARD */}
 
-                <Text style={styles.featuredTitle}>
-                  Stay close.
-                  {'\n'}
-                  <Text style={styles.crimson}>
-                    Talk more.
-                  </Text>
-                </Text>
-              </View>
+        <View style={styles.messagesHeading}>
+          <View>
+            <Text style={styles.messagesTitle}>Messages</Text>
+            <Text style={styles.messagesSubtitle}>
+              Your conversations, all in one place.
+            </Text>
+          </View>
 
-              <View style={styles.featuredSymbol}>
-                <Text style={styles.featuredSymbolText}>✦</Text>
-              </View>
+          <TouchableOpacity
+            style={styles.newChatButton}
+            activeOpacity={0.8}
+            onPress={() =>
+              showNotice(
+                'Start a conversation',
+                'Talk ID search and new conversations will be connected to Firebase in our next development step.'
+              )
+            }
+          >
+            <Text style={styles.newChatPlus}>+</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* SEARCH */}
+
+        <View style={styles.searchGlass}>
+          <Text style={styles.searchIcon}>⌕</Text>
+
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search with a Talk ID..."
+            placeholderTextColor="#92919F"
+            value={searchText}
+            onChangeText={setSearchText}
+            onSubmitEditing={handleSearch}
+            returnKeyType="search"
+            autoCapitalize="characters"
+          />
+
+          <TouchableOpacity onPress={handleSearch}>
+            <Text style={styles.searchArrow}>↗</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* EMPTY CHAT STATE */}
+
+        <View style={styles.emptyChatArea}>
+          <View style={styles.emptyOrbOuter}>
+            <View style={styles.emptyOrbMiddle}>
+              <LinearGradient
+                colors={[
+                  'rgba(255,100,130,0.24)',
+                  'rgba(100,10,35,0.08)',
+                ]}
+                style={styles.emptyOrbInner}
+              >
+                <Text style={styles.emptyChatIcon}>◌</Text>
+              </LinearGradient>
             </View>
+          </View>
 
-            <Text style={styles.featuredDescription}>
-              A space for conversations, communities
-              and unforgettable moments.
+          <Text style={styles.emptyChatTitle}>
+            Your conversations start here.
+          </Text>
+
+          <Text style={styles.emptyChatDescription}>
+            Find someone using their Talk ID and start a conversation.
+            Your chats will appear here.
+          </Text>
+
+          <TouchableOpacity
+            style={styles.findPeopleButton}
+            activeOpacity={0.8}
+            onPress={() =>
+              showNotice(
+                'Find your people',
+                'We will connect Talk ID discovery and contact requests here next.'
+              )
+            }
+          >
+            <Text style={styles.findPeopleText}>
+              FIND PEOPLE  →
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* TALK ID STRIP */}
+
+        <GlassPanel style={styles.identityStrip}>
+          <View style={styles.identityStripInfo}>
+            <Text style={styles.identityEyebrow}>
+              YOUR TALK MORE ID
             </Text>
 
-            <View style={styles.featuredBottom}>
-              <View style={styles.onlinePill}>
-                <View style={styles.onlineDot} />
-                <Text style={styles.onlineText}>YOUR SPACE</Text>
-              </View>
-
-              <Text style={styles.featuredDecoration}>01 / 04</Text>
-            </View>
-          </View>
-        </GlassPanel>
-
-        {/* SEARCH AREA */}
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle}>Find your people</Text>
-          <Text style={styles.sectionCaption}>DISCOVER</Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.searchGlass}
-          activeOpacity={0.85}
-          onPress={() =>
-            Alert.alert(
-              'Find people',
-              'Talk ID search will be connected in our next development step.'
-            )
-          }
-        >
-          <Text style={styles.searchIcon}>⌕</Text>
-          <Text style={styles.searchPlaceholder}>
-            Search with a Talk ID...
-          </Text>
-          <Text style={styles.searchArrow}>↗</Text>
-        </TouchableOpacity>
-
-        {/* YOUR TALK ID */}
-        <GlassPanel style={styles.identityCard}>
-          <View style={styles.identityHeader}>
-            <View>
-              <Text style={styles.identityEyebrow}>
-                YOUR DIGITAL IDENTITY
-              </Text>
-              <Text style={styles.identityTitle}>Your Talk ID</Text>
-            </View>
-
-            <View style={styles.identityIcon}>
-              <Text style={styles.identityIconText}>✧</Text>
-            </View>
-          </View>
-
-          {profileLoading ? (
-            <ActivityIndicator color="#FF8292" />
-          ) : (
-            <View style={styles.identityBottom}>
+            {profileLoading ? (
+              <ActivityIndicator
+                color="#FF8292"
+                style={{ alignSelf: 'flex-start', marginTop: 7 }}
+              />
+            ) : (
               <Text style={styles.identityNumber}>
                 {talkId || 'Preparing...'}
               </Text>
-
-              <View style={styles.identityActions}>
-                <TouchableOpacity
-                  style={styles.identityButton}
-                  onPress={handleCopyTalkId}
-                >
-                  <Text style={styles.identityButtonText}>
-                    COPY
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.identityShare}
-                  onPress={handleShareTalkId}
-                >
-                  <Text style={styles.identityShareText}>
-                    SHARE ↗
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        </GlassPanel>
-
-        {/* MAIN FEATURES */}
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle}>Your universe</Text>
-          <Text style={styles.sectionCaption}>EXPLORE</Text>
-        </View>
-
-        <View style={styles.featureGrid}>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setActiveTab('Chats')}
-          >
-            <GlassPanel style={styles.featureCard}>
-              <View style={styles.featureIcon}>
-                <Text style={styles.featureIconText}>◌</Text>
-              </View>
-              <Text style={styles.featureTitle}>Messages</Text>
-              <Text style={styles.featureDescription}>
-                Conversations that matter.
-              </Text>
-              <Text style={styles.featureArrow}>↗</Text>
-            </GlassPanel>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setActiveTab('Explore')}
-          >
-            <GlassPanel style={styles.featureCard}>
-              <View style={styles.featureIcon}>
-                <Text style={styles.featureIconText}>◎</Text>
-              </View>
-              <Text style={styles.featureTitle}>Communities</Text>
-              <Text style={styles.featureDescription}>
-                Find your kind of people.
-              </Text>
-              <Text style={styles.featureArrow}>↗</Text>
-            </GlassPanel>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() =>
-              Alert.alert('Updates', 'Updates are coming soon.')
-            }
-          >
-            <GlassPanel style={styles.featureCard}>
-              <View style={styles.featureIcon}>
-                <Text style={styles.featureIconText}>◉</Text>
-              </View>
-              <Text style={styles.featureTitle}>Updates</Text>
-              <Text style={styles.featureDescription}>
-                Moments from your world.
-              </Text>
-              <Text style={styles.featureArrow}>↗</Text>
-            </GlassPanel>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() =>
-              Alert.alert('Games', 'Your games space is coming soon.')
-            }
-          >
-            <GlassPanel style={styles.featureCard}>
-              <View style={styles.featureIcon}>
-                <Text style={styles.featureIconText}>✧</Text>
-              </View>
-              <Text style={styles.featureTitle}>Games</Text>
-              <Text style={styles.featureDescription}>
-                Make every moment fun.
-              </Text>
-              <Text style={styles.featureArrow}>↗</Text>
-            </GlassPanel>
-          </TouchableOpacity>
-        </View>
-
-        {/* PROFILE PREVIEW */}
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle}>Your account</Text>
-        </View>
-
-        <GlassPanel style={styles.accountCard}>
-          <View style={styles.accountAvatar}>
-            <Text style={styles.accountAvatarText}>
-              {(user.displayName || user.email || 'T')
-                .charAt(0)
-                .toUpperCase()}
-            </Text>
-          </View>
-
-          <View style={styles.accountInfo}>
-            <Text style={styles.accountName}>
-              {user.displayName || 'TALK MORE User'}
-            </Text>
-            <Text style={styles.accountEmail}>
-              {user.email || ''}
-            </Text>
+            )}
           </View>
 
           <TouchableOpacity
-            style={styles.accountArrow}
-            onPress={() => setActiveTab('Profile')}
+            style={styles.copySmallButton}
+            onPress={handleCopyTalkId}
           >
-            <Text style={styles.accountArrowText}>→</Text>
+            <Text style={styles.copySmallText}>COPY ID</Text>
           </TouchableOpacity>
         </GlassPanel>
 
@@ -641,7 +589,8 @@ export default function App() {
         </Text>
       </ScrollView>
 
-      {/* FLOATING GLASS NAVIGATION */}
+      {/* BOTTOM NAVIGATION */}
+
       <View style={styles.navigationWrapper}>
         <BlurView
           intensity={65}
@@ -654,7 +603,9 @@ export default function App() {
             ['Explore', '◎'],
             ['Profile', '◉'],
           ] as [Tab, string][]).map(([tab, symbol]) => {
-            const selected = activeTab === tab;
+            const selected =
+              activeTab === tab ||
+              (activeTab === 'Chats' && tab === 'Home');
 
             return (
               <TouchableOpacity
@@ -664,29 +615,20 @@ export default function App() {
                   selected && styles.navItemActive,
                 ]}
                 onPress={() => {
-                  setActiveTab(tab);
+                  if (tab === 'Home' || tab === 'Chats') {
+                    setActiveTab(tab);
+                    return;
+                  }
 
-                  if (tab === 'Home') return;
+                  if (tab === 'Explore') {
+                    setActiveTab('Explore');
+                    setOverlay('menu');
+                    return;
+                  }
 
-                  if (tab === 'Chats') {
-                    Alert.alert(
-                      'Messages',
-                      'The messaging experience is our next build.'
-                    );
-                  } else if (tab === 'Explore') {
-                    Alert.alert(
-                      'Explore',
-                      'Communities and discovery are coming next.'
-                    );
-                  } else if (tab === 'Profile') {
-                    Alert.alert(
-                      'Your account',
-                      `Name: ${user.displayName || 'TALK MORE User'}\nEmail: ${user.email || ''}\nTalk ID: ${talkId}\n\nYou can sign out from here.`,
-                      [
-                        { text: 'Close', style: 'cancel' },
-                        { text: 'Sign out', onPress: handleSignOut },
-                      ]
-                    );
+                  if (tab === 'Profile') {
+                    setActiveTab('Profile');
+                    setOverlay('profile');
                   }
                 }}
               >
@@ -712,17 +654,227 @@ export default function App() {
           })}
         </BlurView>
       </View>
+
+      {/* CUSTOM LIQUID GLASS OVERLAYS */}
+
+      <Modal
+        visible={overlay !== 'none'}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setOverlay('none')}
+      >
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity
+            style={styles.modalDismiss}
+            activeOpacity={1}
+            onPress={() => setOverlay('none')}
+          />
+
+          {overlay === 'menu' && (
+            <View style={styles.menuPosition}>
+              <GlassPanel style={styles.menuPanel}>
+                <View style={styles.modalHeader}>
+                  <View>
+                    <Text style={styles.modalEyebrow}>
+                      TALK MORE
+                    </Text>
+                    <Text style={styles.modalTitle}>
+                      Your universe
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.closeButton}
+                    onPress={() => setOverlay('none')}
+                  >
+                    <Text style={styles.closeButtonText}>×</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {[
+                  ['◌', 'Messages', 'Your personal conversations'],
+                  ['◎', 'Communities', 'Discover people and groups'],
+                  ['◉', 'Updates', 'See what your people share'],
+                  ['✧', 'Games', 'Play with your friends'],
+                ].map(([icon, title, description]) => (
+                  <TouchableOpacity
+                    key={title}
+                    style={styles.menuRow}
+                    onPress={() => {
+                      setOverlay('none');
+
+                      showNotice(
+                        title,
+                        `${title} will be developed as part of the TALK MORE experience.`
+                      );
+                    }}
+                  >
+                    <View style={styles.menuIcon}>
+                      <Text style={styles.menuIconText}>{icon}</Text>
+                    </View>
+
+                    <View style={styles.menuTextArea}>
+                      <Text style={styles.menuItemTitle}>
+                        {title}
+                      </Text>
+                      <Text style={styles.menuItemDescription}>
+                        {description}
+                      </Text>
+                    </View>
+
+                    <Text style={styles.menuArrow}>›</Text>
+                  </TouchableOpacity>
+                ))}
+
+                <TouchableOpacity
+                  style={styles.menuProfileButton}
+                  onPress={() => setOverlay('profile')}
+                >
+                  <Text style={styles.menuProfileText}>
+                    VIEW MY ACCOUNT  →
+                  </Text>
+                </TouchableOpacity>
+              </GlassPanel>
+            </View>
+          )}
+
+          {overlay === 'profile' && (
+            <View style={styles.centerModal}>
+              <GlassPanel style={styles.profilePanel}>
+                <View style={styles.modalHeader}>
+                  <View>
+                    <Text style={styles.modalEyebrow}>
+                      YOUR DIGITAL IDENTITY
+                    </Text>
+                    <Text style={styles.modalTitle}>
+                      Your account
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.closeButton}
+                    onPress={() => setOverlay('none')}
+                  >
+                    <Text style={styles.closeButtonText}>×</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.profileAvatar}>
+                  <Text style={styles.profileAvatarText}>
+                    {(user.displayName || user.email || 'T')
+                      .charAt(0)
+                      .toUpperCase()}
+                  </Text>
+                </View>
+
+                <Text style={styles.profileName}>
+                  {user.displayName || 'TALK MORE User'}
+                </Text>
+
+                <Text style={styles.profileEmail}>
+                  {user.email || ''}
+                </Text>
+
+                <View style={styles.profileIdBox}>
+                  <Text style={styles.identityEyebrow}>
+                    YOUR PERMANENT TALK ID
+                  </Text>
+
+                  <Text style={styles.profileTalkId}>
+                    {talkId || 'Preparing...'}
+                  </Text>
+
+                  <View style={styles.profileIdActions}>
+                    <TouchableOpacity
+                      style={styles.identityButton}
+                      onPress={handleCopyTalkId}
+                    >
+                      <Text style={styles.identityButtonText}>
+                        COPY
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.identityShare}
+                      onPress={handleShareTalkId}
+                    >
+                      <Text style={styles.identityShareText}>
+                        SHARE ↗
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.signOutButton}
+                  onPress={handleSignOut}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#FF9BA8" />
+                  ) : (
+                    <Text style={styles.signOutText}>
+                      SIGN OUT
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </GlassPanel>
+            </View>
+          )}
+
+          {overlay === 'notice' && (
+            <View style={styles.centerModal}>
+              <GlassPanel style={styles.noticePanel}>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalEyebrow}>
+                    TALK MORE
+                  </Text>
+
+                  <TouchableOpacity
+                    style={styles.closeButton}
+                    onPress={() => setOverlay('none')}
+                  >
+                    <Text style={styles.closeButtonText}>×</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.noticeSymbol}>
+                  <Text style={styles.noticeSymbolText}>✧</Text>
+                </View>
+
+                <Text style={styles.noticeTitle}>
+                  {noticeTitle}
+                </Text>
+
+                <Text style={styles.noticeDescription}>
+                  {noticeMessage}
+                </Text>
+
+                <TouchableOpacity
+                  style={styles.noticeButton}
+                  onPress={() => setOverlay('none')}
+                >
+                  <Text style={styles.noticeButtonText}>
+                    GOT IT
+                  </Text>
+                </TouchableOpacity>
+              </GlassPanel>
+            </View>
+          )}
+        </View>
+      </Modal>
     </View>
   );
 }
+
+// STYLES
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#08090E',
   },
-
-  // BACKGROUND
 
   redGlowTop: {
     position: 'absolute',
@@ -783,8 +935,6 @@ const styles = StyleSheet.create({
     borderRadius: 150,
   },
 
-  // LOGIN
-
   loginContent: {
     flexGrow: 1,
     paddingHorizontal: 27,
@@ -821,6 +971,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '900',
     letterSpacing: 1.5,
+  },
+
+  brandSubtitle: {
+    color: '#777986',
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginTop: 4,
   },
 
   loginVisual: {
@@ -965,8 +1123,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // DASHBOARD
-
   dashboardContent: {
     paddingHorizontal: 21,
     paddingTop: 55,
@@ -996,42 +1152,27 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
 
-  brandSubtitle: {
-    color: '#777986',
-    fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 4,
-  },
-
-  notificationButton: {
-    width: 45,
-    height: 45,
-    borderRadius: 17,
+  menuButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.075)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.17)',
+    borderColor: 'rgba(255,140,160,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  notificationIcon: {
-    color: '#FFFFFF',
-    fontSize: 25,
-  },
-
-  notificationDot: {
-    position: 'absolute',
-    width: 7,
-    height: 7,
-    borderRadius: 5,
-    backgroundColor: '#FF526F',
-    top: 9,
-    right: 10,
+  menuDots: {
+    color: '#FF8292',
+    fontSize: 23,
+    fontWeight: '900',
+    letterSpacing: 2,
+    marginTop: -9,
   },
 
   greetingSection: {
-    marginTop: 39,
+    marginTop: 36,
   },
 
   greetingSmall: {
@@ -1043,7 +1184,7 @@ const styles = StyleSheet.create({
 
   greetingTitle: {
     color: '#FFFFFF',
-    fontSize: 36,
+    fontSize: 35,
     fontWeight: '900',
     letterSpacing: -1.5,
     marginTop: 10,
@@ -1055,217 +1196,457 @@ const styles = StyleSheet.create({
     marginTop: 7,
   },
 
-  // FEATURED CARD
-
-  featuredCard: {
-    marginTop: 29,
-    borderRadius: 29,
-    borderColor: 'rgba(255,130,150,0.28)',
-  },
-
-  featuredContent: {
-    padding: 21,
-    minHeight: 225,
-    justifyContent: 'space-between',
-  },
-
-  featuredTop: {
+  messagesHeading: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 39,
+    marginBottom: 19,
   },
 
-  featuredEyebrow: {
-    color: '#FF9BA8',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1.8,
-  },
-
-  featuredTitle: {
+  messagesTitle: {
     color: '#FFFFFF',
-    fontSize: 35,
+    fontSize: 29,
     fontWeight: '900',
-    letterSpacing: -1.7,
-    lineHeight: 40,
-    marginTop: 13,
+    letterSpacing: -1,
   },
 
-  featuredSymbol: {
-    width: 47,
-    height: 47,
-    borderRadius: 18,
-    backgroundColor: 'rgba(240,68,94,0.19)',
+  messagesSubtitle: {
+    color: '#9693A0',
+    fontSize: 11,
+    marginTop: 5,
+  },
+
+  newChatButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 17,
+    backgroundColor: '#D93654',
     borderWidth: 1,
-    borderColor: 'rgba(255,150,170,0.32)',
+    borderColor: '#FF8292',
     alignItems: 'center',
     justifyContent: 'center',
+    elevation: 8,
+    shadowColor: '#FF405F',
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
   },
 
-  featuredSymbolText: {
-    color: '#FF9BA8',
-    fontSize: 25,
-  },
-
-  featuredDescription: {
-    color: '#B3AFBD',
-    fontSize: 12,
-    lineHeight: 20,
-    maxWidth: 265,
-    marginTop: 15,
-  },
-
-  featuredBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 20,
-  },
-
-  onlinePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: 'rgba(255,255,255,0.065)',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.11)',
-  },
-
-  onlineDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 5,
-    backgroundColor: '#FF647C',
-  },
-
-  onlineText: {
-    color: '#FFB0BC',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-
-  featuredDecoration: {
-    color: '#777986',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-
-  // SECTION HEADINGS
-
-  sectionHeading: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 34,
-    marginBottom: 15,
-  },
-
-  sectionTitle: {
+  newChatPlus: {
     color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: -0.4,
+    fontSize: 27,
+    fontWeight: '400',
+    marginTop: -2,
   },
-
-  sectionCaption: {
-    color: '#FF8292',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1.4,
-  },
-
-  // SEARCH
 
   searchGlass: {
-    minHeight: 59,
+    minHeight: 57,
     borderRadius: 19,
     backgroundColor: 'rgba(255,255,255,0.065)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.15)',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 15,
   },
 
   searchIcon: {
     color: '#FF8292',
-    fontSize: 29,
-    marginRight: 12,
+    fontSize: 28,
+    marginRight: 10,
   },
 
-  searchPlaceholder: {
-    color: '#92919F',
+  searchInput: {
+    color: '#FFFFFF',
     fontSize: 12,
     flex: 1,
+    paddingVertical: 13,
   },
 
   searchArrow: {
     color: '#FF8292',
     fontSize: 19,
+    paddingHorizontal: 5,
   },
 
-  // IDENTITY
-
-  identityCard: {
-    marginTop: 19,
-    borderColor: 'rgba(255,120,145,0.24)',
-  },
-
-  identityHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  emptyChatArea: {
     alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 48,
+    paddingBottom: 43,
+  },
+
+  emptyOrbOuter: {
+    width: 154,
+    height: 154,
+    borderRadius: 80,
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,150,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.025)',
+  },
+
+  emptyOrbMiddle: {
+    width: 120,
+    height: 120,
+    borderRadius: 65,
+    borderWidth: 1,
+    borderColor: 'rgba(255,160,180,0.25)',
+    padding: 9,
+  },
+
+  emptyOrbInner: {
+    flex: 1,
+    borderRadius: 55,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,180,195,0.35)',
+  },
+
+  emptyChatIcon: {
+    color: '#FF9BA8',
+    fontSize: 42,
+  },
+
+  emptyChatTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: 27,
+  },
+
+  emptyChatDescription: {
+    color: '#9995A2',
+    fontSize: 12,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginTop: 10,
+    maxWidth: 270,
+  },
+
+  findPeopleButton: {
+    marginTop: 23,
+    paddingHorizontal: 23,
+    paddingVertical: 14,
+    borderRadius: 15,
+    backgroundColor: '#D93654',
+    borderWidth: 1,
+    borderColor: '#FF8292',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  findPeopleText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+  },
+
+  identityStrip: {
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 15,
+    borderColor: 'rgba(255,120,145,0.25)',
+  },
+
+  identityStripInfo: {
+    flex: 1,
   },
 
   identityEyebrow: {
     color: '#FF8292',
     fontSize: 8,
     fontWeight: '900',
-    letterSpacing: 1.6,
-  },
-
-  identityTitle: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '900',
-    marginTop: 7,
-  },
-
-  identityIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 15,
-    backgroundColor: 'rgba(240,68,94,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,150,170,0.27)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  identityIconText: {
-    color: '#FF9BA8',
-    fontSize: 24,
-  },
-
-  identityBottom: {
-    marginTop: 19,
+    letterSpacing: 1.5,
   },
 
   identityNumber: {
     color: '#FF8292',
-    fontSize: 25,
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginTop: 7,
+  },
+
+  copySmallButton: {
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,146,0.35)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+
+  copySmallText: {
+    color: '#FF9BA8',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+
+  footer: {
+    color: '#555663',
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    textAlign: 'center',
+    marginTop: 32,
+  },
+
+  navigationWrapper: {
+    position: 'absolute',
+    bottom: 18,
+    left: 20,
+    right: 20,
+    borderRadius: 25,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.19)',
+    backgroundColor: 'rgba(25,15,23,0.55)',
+    elevation: 20,
+    shadowColor: '#FF405F',
+    shadowOpacity: 0.16,
+    shadowRadius: 20,
+  },
+
+  navigation: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+  },
+
+  navItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 17,
+    gap: 4,
+  },
+
+  navItemActive: {
+    backgroundColor: 'rgba(220,50,80,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,150,0.19)',
+  },
+
+  navSymbol: {
+    color: '#8B8997',
+    fontSize: 21,
+  },
+
+  navSymbolActive: {
+    color: '#FF8292',
+  },
+
+  navLabel: {
+    color: '#898795',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+
+  navLabelActive: {
+    color: '#FF9BA8',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    justifyContent: 'center',
+    paddingHorizontal: 19,
+  },
+
+  modalDismiss: {
+    ...StyleSheet.absoluteFillObject,
+  },
+
+  menuPosition: {
+    alignItems: 'flex-end',
+  },
+
+  centerModal: {
+    justifyContent: 'center',
+  },
+
+  menuPanel: {
+    width: '100%',
+    borderRadius: 27,
+    borderColor: 'rgba(255,130,150,0.35)',
+  },
+
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+
+  modalEyebrow: {
+    color: '#FF8292',
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 1.7,
+  },
+
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '900',
+    marginTop: 7,
+  },
+
+  closeButton: {
+    width: 35,
+    height: 35,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  closeButtonText: {
+    color: '#FF9BA8',
+    fontSize: 24,
+    lineHeight: 27,
+  },
+
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.07)',
+  },
+
+  menuIcon: {
+    width: 43,
+    height: 43,
+    borderRadius: 15,
+    backgroundColor: 'rgba(230,50,80,0.17)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,140,160,0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  menuIconText: {
+    color: '#FF8292',
+    fontSize: 22,
+  },
+
+  menuTextArea: {
+    flex: 1,
+    marginLeft: 13,
+  },
+
+  menuItemTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+
+  menuItemDescription: {
+    color: '#9995A2',
+    fontSize: 10,
+    marginTop: 5,
+  },
+
+  menuArrow: {
+    color: '#FF8292',
+    fontSize: 24,
+    marginLeft: 8,
+  },
+
+  menuProfileButton: {
+    marginTop: 17,
+    paddingVertical: 15,
+    borderRadius: 14,
+    backgroundColor: 'rgba(220,50,80,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,150,0.25)',
+    alignItems: 'center',
+  },
+
+  menuProfileText: {
+    color: '#FF9BA8',
+    fontSize: 10,
     fontWeight: '900',
     letterSpacing: 1.3,
   },
 
-  identityActions: {
+  profilePanel: {
+    width: '100%',
+    borderRadius: 27,
+    borderColor: 'rgba(255,130,150,0.35)',
+  },
+
+  profileAvatar: {
+    width: 75,
+    height: 75,
+    borderRadius: 27,
+    backgroundColor: '#B92B49',
+    borderWidth: 2,
+    borderColor: 'rgba(255,180,195,0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginTop: 5,
+  },
+
+  profileAvatarText: {
+    color: '#FFFFFF',
+    fontSize: 34,
+    fontWeight: '900',
+  },
+
+  profileName: {
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: 13,
+  },
+
+  profileEmail: {
+    color: '#9995A2',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+
+  profileIdBox: {
+    marginTop: 23,
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,150,0.2)',
+  },
+
+  profileTalkId: {
+    color: '#FF8292',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginTop: 10,
+  },
+
+  profileIdActions: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 17,
+    gap: 9,
+    marginTop: 15,
   },
 
   identityButton: {
@@ -1302,181 +1683,78 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
 
-  // FEATURES
-
-  featureGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-
-  featureCard: {
-    width: 158,
-    minHeight: 158,
-    padding: 15,
-    justifyContent: 'space-between',
-    borderRadius: 22,
-  },
-
-  featureIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 14,
-    backgroundColor: 'rgba(230,50,80,0.17)',
+  signOutButton: {
+    height: 49,
+    borderRadius: 15,
+    backgroundColor: 'rgba(210,45,75,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(255,140,160,0.25)',
+    borderColor: 'rgba(255,100,130,0.35)',
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 19,
   },
 
-  featureIconText: {
-    color: '#FF8292',
-    fontSize: 24,
-  },
-
-  featureTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '900',
-    marginTop: 15,
-  },
-
-  featureDescription: {
-    color: '#92919F',
-    fontSize: 10,
-    lineHeight: 15,
-    marginTop: 5,
-  },
-
-  featureArrow: {
-    color: '#FF8292',
-    fontSize: 16,
-    textAlign: 'right',
-    marginTop: 5,
-  },
-
-  // ACCOUNT
-
-  accountCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 20,
-  },
-
-  accountAvatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 17,
-    backgroundColor: '#C92D4B',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-
-  accountAvatarText: {
-    color: '#FFFFFF',
-    fontSize: 21,
-    fontWeight: '900',
-  },
-
-  accountInfo: {
-    flex: 1,
-  },
-
-  accountName: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '900',
-  },
-
-  accountEmail: {
-    color: '#9999A8',
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  accountArrow: {
-    width: 34,
-    height: 34,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  accountArrowText: {
-    color: '#FF8292',
-    fontSize: 19,
-  },
-
-  footer: {
-    color: '#555663',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1.4,
-    textAlign: 'center',
-    marginTop: 35,
-  },
-
-  // FLOATING NAVIGATION
-
-  navigationWrapper: {
-    position: 'absolute',
-    bottom: 18,
-    left: 20,
-    right: 20,
-    borderRadius: 25,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.19)',
-    backgroundColor: 'rgba(25,15,23,0.55)',
-    elevation: 20,
-    shadowColor: '#FF405F',
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
-  },
-
-  navigation: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 5,
-  },
-
-  navItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 17,
-    gap: 4,
-  },
-
-  navItemActive: {
-    backgroundColor: 'rgba(220,50,80,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,130,150,0.19)',
-  },
-
-  navSymbol: {
-    color: '#8B8997',
-    fontSize: 21,
-  },
-
-  navSymbolActive: {
-    color: '#FF8292',
-  },
-
-  navLabel: {
-    color: '#898795',
-    fontSize: 9,
-    fontWeight: '700',
-  },
-
-  navLabelActive: {
+  signOutText: {
     color: '#FF9BA8',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.3,
+  },
+
+  noticePanel: {
+    width: '100%',
+    borderRadius: 27,
+    borderColor: 'rgba(255,130,150,0.35)',
+  },
+
+  noticeSymbol: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    backgroundColor: 'rgba(230,50,80,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,140,160,0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginTop: 5,
+  },
+
+  noticeSymbolText: {
+    color: '#FF9BA8',
+    fontSize: 30,
+  },
+
+  noticeTitle: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: 20,
+  },
+
+  noticeDescription: {
+    color: '#AAA3AF',
+    fontSize: 12,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+
+  noticeButton: {
+    marginTop: 23,
+    paddingVertical: 15,
+    borderRadius: 14,
+    backgroundColor: '#D93654',
+    borderWidth: 1,
+    borderColor: '#FF8292',
+    alignItems: 'center',
+  },
+
+  noticeButtonText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.3,
   },
 });
