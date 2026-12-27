@@ -1,42 +1,27 @@
 
 import React, { useEffect, useState } from 'react';
-
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  StatusBar,
-  ScrollView,
-  ActivityIndicator,
-  Share,
-  TextInput,
-  Modal,
-  Keyboard,
+  View, Text, TouchableOpacity, TextInput, StyleSheet,
+  StatusBar, ScrollView, FlatList, ActivityIndicator,
+  KeyboardAvoidingView, Platform, Keyboard, Modal,
 } from 'react-native';
-
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import Clipboard from '@react-native-clipboard/clipboard';
 
 import {
-  getAuth,
-  onAuthStateChanged,
-  GoogleAuthProvider,
-  signInWithCredential,
-  signOut,
+  getAuth, onAuthStateChanged, GoogleAuthProvider,
+  signInWithCredential, signOut,
 } from '@react-native-firebase/auth';
 
 import {
-  getFirestore,
-  doc,
-  getDoc,
-  runTransaction,
+  getFirestore, doc, getDoc, runTransaction,
+  setDoc, collection, query, where, onSnapshot,
+  addDoc, updateDoc, serverTimestamp, arrayUnion,
 } from '@react-native-firebase/firestore';
 
 import {
-  GoogleSignin,
-  isSuccessResponse,
+  GoogleSignin, isSuccessResponse,
 } from '@react-native-google-signin/google-signin';
 
 GoogleSignin.configure({
@@ -44,8 +29,28 @@ GoogleSignin.configure({
     '955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com',
 });
 
-type Tab = 'Home' | 'Chats' | 'Explore' | 'Profile';
-type Overlay = 'none' | 'menu' | 'profile' | 'notice';
+type Profile = {
+  uid: string;
+  talkId: string;
+  displayName: string;
+  photoURL?: string;
+};
+
+type Chat = {
+  id: string;
+  memberUids: string[];
+  lastMessage?: string;
+  lastMessageAt?: any;
+  otherUser?: Profile;
+};
+
+type Message = {
+  id: string;
+  senderId: string;
+  text: string;
+  createdAt?: any;
+  readBy?: string[];
+};
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
@@ -53,109 +58,87 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState<Tab>('Home');
 
-  const [overlay, setOverlay] = useState<Overlay>('none');
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [messageText, setMessageText] = useState('');
+  const [sending, setSending] = useState(false);
+
   const [searchText, setSearchText] = useState('');
-  const [noticeTitle, setNoticeTitle] = useState('');
-  const [noticeMessage, setNoticeMessage] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResult, setSearchResult] = useState<Profile | null>(null);
+  const [searchError, setSearchError] = useState('');
 
-  // CREATE PERMANENT TALK MORE PROFILE
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [profileVisible, setProfileVisible] = useState(false);
+
+  const db = getFirestore();
+
+  // CREATE OR LOAD USER PROFILE
 
   const createTalkMoreProfile = async (firebaseUser: any) => {
-    const db = getFirestore();
     const userRef = doc(db, 'users', firebaseUser.uid);
+    const existing = await getDoc(userRef);
 
-    const existingProfile = await getDoc(userRef);
+    let id = '';
 
-    if (existingProfile.exists()) {
-      const existingTalkId = existingProfile.data()?.talkId;
-
-      if (typeof existingTalkId === 'string') {
-        return existingTalkId;
+    if (existing.exists()) {
+      id = existing.data()?.talkId;
+      if (typeof id !== 'string') {
+        throw new Error('Your account has no valid Talk ID.');
       }
+    } else {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const number = Math.floor(
+          10000000 + Math.random() * 90000000
+        );
+        const newId = `TM-${number}`;
+        const idRef = doc(db, 'talkIds', newId);
 
-      throw new Error('Your existing profile has no valid Talk ID.');
-    }
-
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const number = Math.floor(
-        10000000 + Math.random() * 90000000
-      );
-
-      const newTalkId = `TM-${number}`;
-      const talkIdRef = doc(db, 'talkIds', newTalkId);
-
-      const result = await runTransaction(
-        db,
-        async transaction => {
+        const result = await runTransaction(db, async transaction => {
           const profile = await transaction.get(userRef);
+          if (profile.exists()) return profile.data()?.talkId || null;
 
-          if (profile.exists()) {
-            return profile.data()?.talkId || null;
-          }
+          const reservation = await transaction.get(idRef);
+          if (reservation.exists()) return null;
 
-          const reservation = await transaction.get(talkIdRef);
-
-          if (reservation.exists()) {
-            return null;
-          }
-
-          transaction.set(talkIdRef, {
-            uid: firebaseUser.uid,
-          });
+          transaction.set(idRef, { uid: firebaseUser.uid });
 
           transaction.set(userRef, {
             uid: firebaseUser.uid,
-            talkId: newTalkId,
+            talkId: newId,
             displayName: firebaseUser.displayName || '',
             email: firebaseUser.email || '',
             photoURL: firebaseUser.photoURL || '',
             createdAt: new Date().toISOString(),
           });
 
-          return newTalkId;
+          return newId;
+        });
+
+        if (result) {
+          id = result;
+          break;
         }
-      );
-
-      if (result) return result;
+      }
     }
 
-    throw new Error('Could not generate a unique Talk ID.');
+    if (!id) throw new Error('Could not generate a Talk ID.');
+
+    // LIMITED PUBLIC PROFILE: NEVER PUBLISH EMAIL
+
+    await setDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
+      uid: firebaseUser.uid,
+      talkId: id,
+      displayName: firebaseUser.displayName || 'TALK MORE User',
+      photoURL: firebaseUser.photoURL || '',
+    });
+
+    return id;
   };
 
-  // CUSTOM NOTICE
-
-  const showNotice = (title: string, message: string) => {
-    setNoticeTitle(title);
-    setNoticeMessage(message);
-    setOverlay('notice');
-  };
-
-  // COPY TALK ID
-
-  const handleCopyTalkId = () => {
-    if (!talkId) return;
-
-    Clipboard.setString(talkId);
-    showNotice('Copied successfully', `${talkId} is now on your clipboard.`);
-  };
-
-  // SHARE TALK ID
-
-  const handleShareTalkId = async () => {
-    if (!talkId) return;
-
-    try {
-      await Share.share({
-        message: `Find me on TALK MORE!\n\nMy Talk ID is: ${talkId}`,
-      });
-    } catch {
-      showNotice('Unable to share', 'Please try again.');
-    }
-  };
-
-  // AUTHENTICATION LISTENER
+  // AUTHENTICATION
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(
@@ -163,6 +146,8 @@ export default function App() {
       async authenticatedUser => {
         setUser(authenticatedUser);
         setTalkId('');
+        setChats([]);
+        setSelectedChat(null);
 
         if (!authenticatedUser) {
           setProfileLoading(false);
@@ -175,11 +160,9 @@ export default function App() {
         try {
           const id = await createTalkMoreProfile(authenticatedUser);
           setTalkId(id);
-        } catch (err: any) {
-          console.log('Profile error:', err);
-          setError(
-            err?.message || 'Unable to prepare your account.'
-          );
+        } catch (e: any) {
+          console.log('Profile error:', e);
+          setError(e?.message || 'Unable to prepare your account.');
         } finally {
           setProfileLoading(false);
         }
@@ -201,20 +184,13 @@ export default function App() {
       });
 
       const response = await GoogleSignin.signIn();
-
       if (!isSuccessResponse(response)) return;
 
       const idToken = response.data.idToken;
-
-      if (!idToken) {
-        throw new Error('Google ID token is missing.');
-      }
+      if (!idToken) throw new Error('Google ID token is missing.');
 
       const { accessToken } = await GoogleSignin.getTokens();
-
-      if (!accessToken) {
-        throw new Error('Google access token is missing.');
-      }
+      if (!accessToken) throw new Error('Google access token is missing.');
 
       const credential = GoogleAuthProvider.credential(
         idToken,
@@ -222,9 +198,9 @@ export default function App() {
       );
 
       await signInWithCredential(getAuth(), credential);
-    } catch (err: any) {
-      console.log('Sign-in error:', err);
-      setError(err?.message || 'Unable to sign in.');
+    } catch (e: any) {
+      console.log('Sign-in error:', e);
+      setError(e?.message || 'Unable to sign in.');
     } finally {
       setLoading(false);
     }
@@ -234,97 +210,293 @@ export default function App() {
 
   const handleSignOut = async () => {
     setLoading(true);
-
     try {
       await GoogleSignin.signOut();
       await signOut(getAuth());
-      setActiveTab('Home');
-      setOverlay('none');
-    } catch {
-      showNotice('Sign out failed', 'Please try again.');
+      setProfileVisible(false);
+      setMenuVisible(false);
+    } catch (e) {
+      console.log('Sign-out error:', e);
     } finally {
       setLoading(false);
     }
   };
 
-  // SEARCH ACTION
+  // SEARCH BY TALK ID
 
-  const handleSearch = () => {
+  const handleSearch = async () => {
     Keyboard.dismiss();
+    setSearchResult(null);
+    setSearchError('');
 
-    if (!searchText.trim()) {
-      showNotice('Find your people', 'Enter a Talk ID to search for someone.');
+    const id = searchText.trim().toUpperCase();
+
+    if (!/^TM-\d{8}$/.test(id)) {
+      setSearchError('Enter a valid Talk ID, for example TM-12345678.');
       return;
     }
 
-    showNotice(
-      'Talk ID search',
-      'The search interface is ready for the next development step. We will connect it to Firebase so you can find people by their Talk ID.'
+    if (id === talkId) {
+      setSearchError("That's your own Talk ID.");
+      return;
+    }
+
+    setSearchLoading(true);
+
+    try {
+      const registry = await getDoc(doc(db, 'talkIds', id));
+
+      if (!registry.exists()) {
+        setSearchError('We could not find that Talk ID.');
+        return;
+      }
+
+      const targetUid = registry.data()?.uid;
+      if (!targetUid || targetUid === user.uid) {
+        setSearchError('This Talk ID is unavailable.');
+        return;
+      }
+
+      const publicProfile = await getDoc(
+        doc(db, 'publicProfiles', targetUid)
+      );
+
+      if (!publicProfile.exists()) {
+        setSearchError('This person has not updated their TALK MORE app yet.');
+        return;
+      }
+
+      setSearchResult(publicProfile.data() as Profile);
+    } catch (e: any) {
+      console.log('Search error:', e);
+      setSearchError('Search failed. Please check your connection.');
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  // CREATE OR OPEN CONVERSATION
+
+  const openConversation = async (person: Profile) => {
+    if (!user || person.uid === user.uid) return;
+
+    setSearchLoading(true);
+
+    try {
+      const members = [user.uid, person.uid].sort();
+      const conversationId = members.join('__');
+      const conversationRef = doc(
+        db, 'conversations', conversationId
+      );
+
+      const existing = await getDoc(conversationRef);
+
+      if (!existing.exists()) {
+        await setDoc(conversationRef, {
+          memberUids: members,
+          memberTalkIds: members.map(uid =>
+            uid === user.uid ? talkId : person.talkId
+          ),
+          lastMessage: '',
+          lastMessageAt: serverTimestamp(),
+          lastSenderId: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      setSelectedChat({
+        id: conversationId,
+        memberUids: members,
+        otherUser: person,
+      });
+
+      setSearchResult(null);
+      setSearchText('');
+      setSearchError('');
+      Keyboard.dismiss();
+    } catch (e: any) {
+      console.log('Open conversation error:', e);
+      setSearchError(
+        'Could not open this conversation. Please try again.'
+      );
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  // LIVE CONVERSATION LIST
+
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    const conversationsQuery = query(
+      collection(db, 'conversations'),
+      where('memberUids', 'array-contains', user.uid)
     );
+
+    const unsubscribe = onSnapshot(
+      conversationsQuery,
+      async snapshot => {
+        try {
+          const results = await Promise.all(
+            snapshot.docs.map(async item => {
+              const data = item.data();
+              const otherUid = data.memberUids.find(
+                (uid: string) => uid !== user.uid
+              );
+
+              let otherUser: Profile | undefined;
+
+              if (otherUid) {
+                const profileDoc = await getDoc(
+                  doc(db, 'publicProfiles', otherUid)
+                );
+
+                if (profileDoc.exists()) {
+                  otherUser = profileDoc.data() as Profile;
+                }
+              }
+
+              return {
+                id: item.id,
+                ...data,
+                otherUser,
+              } as Chat;
+            })
+          );
+
+          results.sort((a, b) => {
+            const aTime = a.lastMessageAt?.toMillis?.() || 0;
+            const bTime = b.lastMessageAt?.toMillis?.() || 0;
+            return bTime - aTime;
+          });
+
+          setChats(results);
+        } catch (e) {
+          console.log('Conversation list error:', e);
+        }
+      },
+      e => console.log('Conversation listener error:', e)
+    );
+
+    return unsubscribe;
+  }, [user?.uid]);
+
+  // LIVE MESSAGES
+
+  useEffect(() => {
+    if (!selectedChat || !user?.uid) return;
+
+    const messagesRef = collection(
+      db, 'conversations', selectedChat.id, 'messages'
+    );
+
+    const unsubscribe = onSnapshot(
+      messagesRef,
+      snapshot => {
+        const loaded = snapshot.docs.map(item => ({
+          id: item.id,
+          ...item.data(),
+        })) as Message[];
+
+        loaded.sort((a, b) => {
+          const aTime = a.createdAt?.toMillis?.() || 0;
+          const bTime = b.createdAt?.toMillis?.() || 0;
+          return aTime - bTime;
+        });
+
+        setMessages(loaded);
+
+        // MARK RECEIVED MESSAGES AS READ
+
+        loaded.forEach(message => {
+          if (
+            message.senderId !== user.uid &&
+            !(message.readBy || []).includes(user.uid)
+          ) {
+            updateDoc(
+              doc(
+                db,
+                'conversations',
+                selectedChat.id,
+                'messages',
+                message.id
+              ),
+              { readBy: arrayUnion(user.uid) }
+            ).catch(e => console.log('Read receipt error:', e));
+          }
+        });
+      },
+      e => console.log('Message listener error:', e)
+    );
+
+    return unsubscribe;
+  }, [selectedChat?.id, user?.uid]);
+
+  // SEND MESSAGE
+
+  const sendMessage = async () => {
+    const text = messageText.trim();
+
+    if (!text || !selectedChat || !user || sending) return;
+
+    if (text.length > 4000) {
+      return;
+    }
+
+    setSending(true);
+    setMessageText('');
+
+    try {
+      await addDoc(
+        collection(
+          db, 'conversations', selectedChat.id, 'messages'
+        ),
+        {
+          senderId: user.uid,
+          text,
+          type: 'text',
+          readBy: [user.uid],
+          createdAt: serverTimestamp(),
+        }
+      );
+
+      await updateDoc(
+        doc(db, 'conversations', selectedChat.id),
+        {
+          lastMessage: text,
+          lastMessageAt: serverTimestamp(),
+          lastSenderId: user.uid,
+        }
+      );
+    } catch (e: any) {
+      console.log('Send message error:', e);
+      setMessageText(text);
+      setError('Message could not be sent. Please try again.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // COPY TALK ID
+
+  const copyTalkId = () => {
+    if (!talkId) return;
+    Clipboard.setString(talkId);
+    setError('Talk ID copied.');
   };
 
   const firstName =
     user?.displayName?.trim()?.split(' ')[0] || 'there';
 
-  // GLASS PANEL
-
-  const GlassPanel = ({
-    children,
-    style,
-  }: {
-    children: React.ReactNode;
-    style?: any;
-  }) => (
-    <View style={[styles.glassOuter, style]}>
-      <BlurView
-        intensity={35}
-        tint="dark"
-        style={styles.glassBlur}
-      >
-        <LinearGradient
-          colors={[
-            'rgba(255,255,255,0.105)',
-            'rgba(255,255,255,0.025)',
-            'rgba(190,30,65,0.045)',
-          ]}
-          locations={[0, 0.55, 1]}
-          style={styles.glassGradient}
-        >
-          {children}
-        </LinearGradient>
-      </BlurView>
-    </View>
-  );
-
   // BACKGROUND
 
   const Background = () => (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={styles.redGlowTop} />
-      <View style={styles.redGlowBottom} />
-      <View style={styles.redGlowSide} />
-
-      <View style={styles.liquidOrbOne}>
-        <LinearGradient
-          colors={[
-            'rgba(255,120,145,0.45)',
-            'rgba(220,35,70,0.14)',
-            'rgba(80,10,30,0.02)',
-          ]}
-          style={styles.orbGradient}
-        />
-      </View>
-
-      <View style={styles.liquidOrbTwo}>
-        <LinearGradient
-          colors={[
-            'rgba(255,100,130,0.20)',
-            'rgba(120,20,45,0.04)',
-            'rgba(255,255,255,0.02)',
-          ]}
-          style={styles.orbGradient}
-        />
-      </View>
+      <View style={styles.glowTop} />
+      <View style={styles.glowBottom} />
+      <View style={styles.orbOne} />
+      <View style={styles.orbTwo} />
     </View>
   );
 
@@ -333,85 +505,178 @@ export default function App() {
   if (!user) {
     return (
       <View style={styles.container}>
-        <StatusBar barStyle="light-content" backgroundColor="#08090E" />
+        <StatusBar barStyle="light-content" />
         <Background />
 
-        <ScrollView
-          contentContainerStyle={styles.loginContent}
-          showsVerticalScrollIndicator={false}
-        >
+        <View style={styles.loginContent}>
           <View style={styles.brandRow}>
             <View style={styles.logo}>
               <Text style={styles.logoText}>t.</Text>
             </View>
-
             <View>
-              <Text style={styles.brandName}>TALK MORE</Text>
-              <Text style={styles.brandSubtitle}>
-                YOUR SOCIAL UNIVERSE
-              </Text>
+              <Text style={styles.brand}>TALK MORE</Text>
+              <Text style={styles.brandSub}>YOUR SOCIAL UNIVERSE</Text>
             </View>
           </View>
 
-          <View style={styles.loginVisual}>
-            <View style={styles.loginOrbOuter} />
-            <View style={styles.loginOrbMiddle} />
-
-            <View style={styles.loginOrbInner}>
-              <LinearGradient
-                colors={['#FF879B', '#E83D59', '#74162D']}
-                style={styles.loginOrbGradient}
-              >
-                <Text style={styles.loginOrbText}>t.</Text>
-              </LinearGradient>
-            </View>
+          <View style={styles.loginHero}>
+            <LinearGradient
+              colors={['#FF9BAE', '#E83D59', '#74162D']}
+              style={styles.heroOrb}
+            >
+              <Text style={styles.heroText}>t.</Text>
+            </LinearGradient>
           </View>
 
-          <Text style={styles.loginEyebrow}>
-            CONNECTION, REIMAGINED
-          </Text>
-
+          <Text style={styles.eyebrow}>CONNECTION, REIMAGINED</Text>
           <Text style={styles.loginTitle}>
-            More than
-            {'\n'}
+            More than{'\n'}
             <Text style={styles.crimson}>messaging.</Text>
           </Text>
 
-          <Text style={styles.loginDescription}>
-            Your people. Your conversations.
-            {'\n'}
+          <Text style={styles.subtitle}>
+            Your people. Your conversations.{'\n'}
             Your world, all in one place.
           </Text>
 
-          <GlassPanel style={styles.loginCard}>
-            <Text style={styles.loginCardTitle}>
-              Enter your world.
-            </Text>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={handleGoogleSignIn}
+            disabled={loading}
+          >
+            {loading
+              ? <ActivityIndicator color="#FFF" />
+              : <Text style={styles.primaryText}>G   CONTINUE WITH GOOGLE  →</Text>}
+          </TouchableOpacity>
 
-            <Text style={styles.mutedText}>
-              One account opens every connection.
-            </Text>
+          {!!error && <Text style={styles.error}>{error}</Text>}
+        </View>
+      </View>
+    );
+  }
 
+  // CHAT SCREEN
+
+  if (selectedChat) {
+    const person = selectedChat.otherUser;
+    const personName = person?.displayName || 'TALK MORE User';
+
+    return (
+      <View style={styles.container}>
+        <StatusBar barStyle="light-content" />
+        <Background />
+
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={10}
+        >
+          <View style={styles.chatHeader}>
             <TouchableOpacity
-              style={styles.signInButton}
-              onPress={handleGoogleSignIn}
-              disabled={loading}
-              activeOpacity={0.85}
+              style={styles.backButton}
+              onPress={() => {
+                setSelectedChat(null);
+                setMessages([]);
+                setError('');
+              }}
             >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.signInText}>
-                  G   Continue with Google     →
-                </Text>
-              )}
+              <Text style={styles.backText}>‹</Text>
             </TouchableOpacity>
 
-            {error !== '' && (
-              <Text style={styles.errorText}>{error}</Text>
-            )}
-          </GlassPanel>
-        </ScrollView>
+            <View style={styles.avatarSmall}>
+              <Text style={styles.avatarLetter}>
+                {personName.charAt(0).toUpperCase()}
+              </Text>
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <Text style={styles.chatName}>{personName}</Text>
+              <Text style={styles.chatId}>
+                {person?.talkId || 'TALK MORE'}
+              </Text>
+            </View>
+
+            <View style={styles.onlineDot} />
+          </View>
+
+          <FlatList
+            data={messages}
+            keyExtractor={item => item.id}
+            contentContainerStyle={styles.messageList}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <View style={styles.chatEmpty}>
+                <Text style={styles.chatEmptySymbol}>◌</Text>
+                <Text style={styles.chatEmptyTitle}>
+                  A new connection.
+                </Text>
+                <Text style={styles.chatEmptyText}>
+                  Send the first message and start talking.
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              const mine = item.senderId === user.uid;
+              const read = (item.readBy || []).some(
+                uid => uid !== user.uid
+              );
+
+              return (
+                <View style={[
+                  styles.messageRow,
+                  mine ? styles.myMessageRow : styles.theirMessageRow,
+                ]}>
+                  <View style={[
+                    styles.messageBubble,
+                    mine ? styles.myBubble : styles.theirBubble,
+                  ]}>
+                    <Text style={styles.messageText}>{item.text}</Text>
+                    <View style={styles.messageMeta}>
+                      <Text style={styles.messageTime}>
+                        {item.createdAt?.toDate
+                          ? item.createdAt.toDate().toLocaleTimeString(
+                              [], { hour: '2-digit', minute: '2-digit' }
+                            )
+                          : ' '}
+                      </Text>
+                      {mine && (
+                        <Text style={styles.readMark}>
+                          {read ? '✓✓' : '✓'}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              );
+            }}
+          />
+
+          {!!error && (
+            <Text style={styles.error}>{error}</Text>
+          )}
+
+          <View style={styles.composer}>
+            <TextInput
+              style={styles.composerInput}
+              placeholder="Write a message..."
+              placeholderTextColor="#85818E"
+              value={messageText}
+              onChangeText={setMessageText}
+              multiline
+              maxLength={4000}
+            />
+
+            <TouchableOpacity
+              style={styles.sendButton}
+              onPress={sendMessage}
+              disabled={!messageText.trim() || sending}
+            >
+              {sending
+                ? <ActivityIndicator color="#FFF" size="small" />
+                : <Text style={styles.sendText}>↑</Text>}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     );
   }
@@ -420,463 +685,277 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#08090E" />
+      <StatusBar barStyle="light-content" />
       <Background />
 
       <ScrollView
-        contentContainerStyle={styles.dashboardContent}
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.dashboard}
         keyboardShouldPersistTaps="handled"
       >
-        {/* HEADER */}
-
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <View style={styles.logoSmall}>
-              <Text style={styles.logoTextSmall}>t.</Text>
+              <Text style={styles.logoText}>t.</Text>
             </View>
-
             <View>
-              <Text style={styles.brandName}>TALK MORE</Text>
-              <Text style={styles.brandSubtitle}>
-                YOUR SOCIAL UNIVERSE
-              </Text>
+              <Text style={styles.brand}>TALK MORE</Text>
+              <Text style={styles.brandSub}>YOUR SOCIAL UNIVERSE</Text>
             </View>
           </View>
 
           <TouchableOpacity
             style={styles.menuButton}
-            activeOpacity={0.75}
-            onPress={() => setOverlay('menu')}
+            onPress={() => setMenuVisible(true)}
           >
             <Text style={styles.menuDots}>•••</Text>
           </TouchableOpacity>
         </View>
 
-        {/* GREETING */}
+        <Text style={styles.eyebrow}>YOUR WORLD, YOUR PEOPLE</Text>
+        <Text style={styles.greeting}>Hello, {firstName}.</Text>
+        <Text style={styles.subtitle}>
+          Your conversations belong here.
+        </Text>
 
-        <View style={styles.greetingSection}>
-          <Text style={styles.greetingSmall}>
-            YOUR WORLD, YOUR PEOPLE
-          </Text>
-
-          <Text style={styles.greetingTitle}>
-            Hello, {firstName}.
-          </Text>
-
-          <Text style={styles.greetingSubtitle}>
-            Your conversations belong here.
-          </Text>
-        </View>
-
-        {/* MESSAGES DASHBOARD */}
-
-        <View style={styles.messagesHeading}>
+        <View style={styles.sectionHeader}>
           <View>
-            <Text style={styles.messagesTitle}>Messages</Text>
-            <Text style={styles.messagesSubtitle}>
+            <Text style={styles.sectionTitle}>Messages</Text>
+            <Text style={styles.sectionSub}>
               Your conversations, all in one place.
             </Text>
           </View>
-
-          <TouchableOpacity
-            style={styles.newChatButton}
-            activeOpacity={0.8}
-            onPress={() =>
-              showNotice(
-                'Start a conversation',
-                'Talk ID search and new conversations will be connected to Firebase in our next development step.'
-              )
-            }
-          >
-            <Text style={styles.newChatPlus}>+</Text>
-          </TouchableOpacity>
+          <View style={styles.chatCount}>
+            <Text style={styles.chatCountText}>{chats.length}</Text>
+          </View>
         </View>
 
-        {/* SEARCH */}
-
-        <View style={styles.searchGlass}>
+        <View style={styles.searchBox}>
           <Text style={styles.searchIcon}>⌕</Text>
-
           <TextInput
             style={styles.searchInput}
             placeholder="Search with a Talk ID..."
             placeholderTextColor="#92919F"
             value={searchText}
-            onChangeText={setSearchText}
+            onChangeText={value => {
+              setSearchText(value);
+              setSearchResult(null);
+              setSearchError('');
+            }}
             onSubmitEditing={handleSearch}
-            returnKeyType="search"
             autoCapitalize="characters"
+            returnKeyType="search"
           />
-
           <TouchableOpacity onPress={handleSearch}>
-            <Text style={styles.searchArrow}>↗</Text>
+            {searchLoading
+              ? <ActivityIndicator color="#FF8292" />
+              : <Text style={styles.searchArrow}>↗</Text>}
           </TouchableOpacity>
         </View>
 
-        {/* EMPTY CHAT STATE */}
+        {!!searchError && (
+          <Text style={styles.searchError}>{searchError}</Text>
+        )}
 
-        <View style={styles.emptyChatArea}>
-          <View style={styles.emptyOrbOuter}>
-            <View style={styles.emptyOrbMiddle}>
-              <LinearGradient
-                colors={[
-                  'rgba(255,100,130,0.24)',
-                  'rgba(100,10,35,0.08)',
-                ]}
-                style={styles.emptyOrbInner}
-              >
-                <Text style={styles.emptyChatIcon}>◌</Text>
-              </LinearGradient>
-            </View>
-          </View>
-
-          <Text style={styles.emptyChatTitle}>
-            Your conversations start here.
-          </Text>
-
-          <Text style={styles.emptyChatDescription}>
-            Find someone using their Talk ID and start a conversation.
-            Your chats will appear here.
-          </Text>
-
-          <TouchableOpacity
-            style={styles.findPeopleButton}
-            activeOpacity={0.8}
-            onPress={() =>
-              showNotice(
-                'Find your people',
-                'We will connect Talk ID discovery and contact requests here next.'
-              )
-            }
-          >
-            <Text style={styles.findPeopleText}>
-              FIND PEOPLE  →
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* TALK ID STRIP */}
-
-        <GlassPanel style={styles.identityStrip}>
-          <View style={styles.identityStripInfo}>
-            <Text style={styles.identityEyebrow}>
-              YOUR TALK MORE ID
-            </Text>
-
-            {profileLoading ? (
-              <ActivityIndicator
-                color="#FF8292"
-                style={{ alignSelf: 'flex-start', marginTop: 7 }}
-              />
-            ) : (
-              <Text style={styles.identityNumber}>
-                {talkId || 'Preparing...'}
+        {searchResult && (
+          <View style={styles.resultPanel}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarLetter}>
+                {(searchResult.displayName || 'T').charAt(0).toUpperCase()}
               </Text>
-            )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.resultName}>
+                {searchResult.displayName || 'TALK MORE User'}
+              </Text>
+              <Text style={styles.resultId}>
+                {searchResult.talkId}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.startButton}
+              onPress={() => openConversation(searchResult)}
+              disabled={searchLoading}
+            >
+              <Text style={styles.startButtonText}>CHAT  →</Text>
+            </TouchableOpacity>
           </View>
+        )}
 
+        <View style={styles.chatList}>
+          {chats.length === 0 ? (
+            <View style={styles.emptyArea}>
+              <View style={styles.emptyOrb}>
+                <Text style={styles.emptySymbol}>◌</Text>
+              </View>
+              <Text style={styles.emptyTitle}>
+                Your conversations start here.
+              </Text>
+              <Text style={styles.emptyDescription}>
+                Search for someone using their Talk ID to start your first conversation.
+              </Text>
+            </View>
+          ) : (
+            chats.map(chat => (
+              <TouchableOpacity
+                key={chat.id}
+                style={styles.chatItem}
+                onPress={() => setSelectedChat(chat)}
+              >
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarLetter}>
+                    {(chat.otherUser?.displayName || 'T')
+                      .charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+
+                <View style={styles.chatItemInfo}>
+                  <Text style={styles.resultName}>
+                    {chat.otherUser?.displayName || 'TALK MORE User'}
+                  </Text>
+                  <Text style={styles.chatPreview} numberOfLines={1}>
+                    {chat.lastMessage || 'Start your conversation'}
+                  </Text>
+                </View>
+
+                <Text style={styles.chatArrow}>›</Text>
+              </TouchableOpacity>
+            ))
+          )}
+        </View>
+
+        <View style={styles.identityPanel}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>YOUR PERMANENT TALK ID</Text>
+            {profileLoading
+              ? <ActivityIndicator color="#FF8292" />
+              : <Text style={styles.identityNumber}>
+                  {talkId || 'Preparing...'}
+                </Text>}
+          </View>
           <TouchableOpacity
-            style={styles.copySmallButton}
-            onPress={handleCopyTalkId}
+            style={styles.copyButton}
+            onPress={copyTalkId}
           >
-            <Text style={styles.copySmallText}>COPY ID</Text>
+            <Text style={styles.copyText}>COPY ID</Text>
           </TouchableOpacity>
-        </GlassPanel>
+        </View>
+
+        {!!error && <Text style={styles.error}>{error}</Text>}
 
         <Text style={styles.footer}>
           TALK MORE · CONNECTION WITHOUT LIMITS
         </Text>
       </ScrollView>
 
-      {/* BOTTOM NAVIGATION */}
-
-      <View style={styles.navigationWrapper}>
-        <BlurView
-          intensity={65}
-          tint="dark"
-          style={styles.navigation}
-        >
-          {([
-            ['Home', '⌂'],
-            ['Chats', '◌'],
-            ['Explore', '◎'],
-            ['Profile', '◉'],
-          ] as [Tab, string][]).map(([tab, symbol]) => {
-            const selected =
-              activeTab === tab ||
-              (activeTab === 'Chats' && tab === 'Home');
-
-            return (
-              <TouchableOpacity
-                key={tab}
-                style={[
-                  styles.navItem,
-                  selected && styles.navItemActive,
-                ]}
-                onPress={() => {
-                  if (tab === 'Home' || tab === 'Chats') {
-                    setActiveTab(tab);
-                    return;
-                  }
-
-                  if (tab === 'Explore') {
-                    setActiveTab('Explore');
-                    setOverlay('menu');
-                    return;
-                  }
-
-                  if (tab === 'Profile') {
-                    setActiveTab('Profile');
-                    setOverlay('profile');
-                  }
-                }}
-              >
-                <Text
-                  style={[
-                    styles.navSymbol,
-                    selected && styles.navSymbolActive,
-                  ]}
-                >
-                  {symbol}
-                </Text>
-
-                <Text
-                  style={[
-                    styles.navLabel,
-                    selected && styles.navLabelActive,
-                  ]}
-                >
-                  {tab}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </BlurView>
-      </View>
-
-      {/* CUSTOM LIQUID GLASS OVERLAYS */}
+      {/* MENU */}
 
       <Modal
-        visible={overlay !== 'none'}
+        visible={menuVisible || profileVisible}
         transparent
         animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setOverlay('none')}
+        onRequestClose={() => {
+          setMenuVisible(false);
+          setProfileVisible(false);
+        }}
       >
         <View style={styles.modalBackdrop}>
           <TouchableOpacity
-            style={styles.modalDismiss}
-            activeOpacity={1}
-            onPress={() => setOverlay('none')}
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              setMenuVisible(false);
+              setProfileVisible(false);
+            }}
           />
 
-          {overlay === 'menu' && (
-            <View style={styles.menuPosition}>
-              <GlassPanel style={styles.menuPanel}>
-                <View style={styles.modalHeader}>
-                  <View>
-                    <Text style={styles.modalEyebrow}>
-                      TALK MORE
-                    </Text>
-                    <Text style={styles.modalTitle}>
-                      Your universe
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.closeButton}
-                    onPress={() => setOverlay('none')}
-                  >
-                    <Text style={styles.closeButtonText}>×</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {[
-                  ['◌', 'Messages', 'Your personal conversations'],
-                  ['◎', 'Communities', 'Discover people and groups'],
-                  ['◉', 'Updates', 'See what your people share'],
-                  ['✧', 'Games', 'Play with your friends'],
-                ].map(([icon, title, description]) => (
-                  <TouchableOpacity
-                    key={title}
-                    style={styles.menuRow}
-                    onPress={() => {
-                      setOverlay('none');
-
-                      showNotice(
-                        title,
-                        `${title} will be developed as part of the TALK MORE experience.`
-                      );
-                    }}
-                  >
-                    <View style={styles.menuIcon}>
-                      <Text style={styles.menuIconText}>{icon}</Text>
-                    </View>
-
-                    <View style={styles.menuTextArea}>
-                      <Text style={styles.menuItemTitle}>
-                        {title}
-                      </Text>
-                      <Text style={styles.menuItemDescription}>
-                        {description}
-                      </Text>
-                    </View>
-
-                    <Text style={styles.menuArrow}>›</Text>
-                  </TouchableOpacity>
-                ))}
-
-                <TouchableOpacity
-                  style={styles.menuProfileButton}
-                  onPress={() => setOverlay('profile')}
-                >
-                  <Text style={styles.menuProfileText}>
-                    VIEW MY ACCOUNT  →
-                  </Text>
-                </TouchableOpacity>
-              </GlassPanel>
+          <View style={styles.modalPanel}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.sectionTitle}>
+                {profileVisible ? 'Your account' : 'Your universe'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuVisible(false);
+                  setProfileVisible(false);
+                }}
+              >
+                <Text style={styles.closeText}>×</Text>
+              </TouchableOpacity>
             </View>
-          )}
 
-          {overlay === 'profile' && (
-            <View style={styles.centerModal}>
-              <GlassPanel style={styles.profilePanel}>
-                <View style={styles.modalHeader}>
-                  <View>
-                    <Text style={styles.modalEyebrow}>
-                      YOUR DIGITAL IDENTITY
-                    </Text>
-                    <Text style={styles.modalTitle}>
-                      Your account
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.closeButton}
-                    onPress={() => setOverlay('none')}
-                  >
-                    <Text style={styles.closeButtonText}>×</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.profileAvatar}>
-                  <Text style={styles.profileAvatarText}>
-                    {(user.displayName || user.email || 'T')
-                      .charAt(0)
-                      .toUpperCase()}
+            {profileVisible ? (
+              <>
+                <View style={styles.avatarLarge}>
+                  <Text style={styles.avatarLetter}>
+                    {(user.displayName || 'T').charAt(0).toUpperCase()}
                   </Text>
                 </View>
-
                 <Text style={styles.profileName}>
                   {user.displayName || 'TALK MORE User'}
                 </Text>
-
-                <Text style={styles.profileEmail}>
-                  {user.email || ''}
-                </Text>
-
-                <View style={styles.profileIdBox}>
-                  <Text style={styles.identityEyebrow}>
-                    YOUR PERMANENT TALK ID
-                  </Text>
-
-                  <Text style={styles.profileTalkId}>
-                    {talkId || 'Preparing...'}
-                  </Text>
-
-                  <View style={styles.profileIdActions}>
-                    <TouchableOpacity
-                      style={styles.identityButton}
-                      onPress={handleCopyTalkId}
-                    >
-                      <Text style={styles.identityButtonText}>
-                        COPY
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.identityShare}
-                      onPress={handleShareTalkId}
-                    >
-                      <Text style={styles.identityShareText}>
-                        SHARE ↗
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
+                <Text style={styles.profileEmail}>{user.email}</Text>
+                <Text style={styles.identityNumber}>{talkId}</Text>
                 <TouchableOpacity
-                  style={styles.signOutButton}
+                  style={styles.secondaryButton}
+                  onPress={copyTalkId}
+                >
+                  <Text style={styles.copyText}>COPY TALK ID</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dangerButton}
                   onPress={handleSignOut}
                   disabled={loading}
                 >
-                  {loading ? (
-                    <ActivityIndicator color="#FF9BA8" />
-                  ) : (
-                    <Text style={styles.signOutText}>
-                      SIGN OUT
-                    </Text>
-                  )}
+                  <Text style={styles.copyText}>SIGN OUT</Text>
                 </TouchableOpacity>
-              </GlassPanel>
-            </View>
-          )}
-
-          {overlay === 'notice' && (
-            <View style={styles.centerModal}>
-              <GlassPanel style={styles.noticePanel}>
-                <View style={styles.modalHeader}>
-                  <Text style={styles.modalEyebrow}>
-                    TALK MORE
-                  </Text>
-
-                  <TouchableOpacity
-                    style={styles.closeButton}
-                    onPress={() => setOverlay('none')}
-                  >
-                    <Text style={styles.closeButtonText}>×</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.noticeSymbol}>
-                  <Text style={styles.noticeSymbolText}>✧</Text>
-                </View>
-
-                <Text style={styles.noticeTitle}>
-                  {noticeTitle}
-                </Text>
-
-                <Text style={styles.noticeDescription}>
-                  {noticeMessage}
-                </Text>
-
+              </>
+            ) : (
+              <>
+                {['Communities', 'Updates', 'Games'].map(item => (
+                  <View key={item} style={styles.menuItem}>
+                    <Text style={styles.menuItemText}>{item}</Text>
+                    <Text style={styles.comingSoon}>COMING NEXT</Text>
+                  </View>
+                ))}
                 <TouchableOpacity
-                  style={styles.noticeButton}
-                  onPress={() => setOverlay('none')}
+                  style={styles.secondaryButton}
+                  onPress={() => {
+                    setMenuVisible(false);
+                    setProfileVisible(true);
+                  }}
                 >
-                  <Text style={styles.noticeButtonText}>
-                    GOT IT
-                  </Text>
+                  <Text style={styles.copyText}>VIEW MY ACCOUNT →</Text>
                 </TouchableOpacity>
-              </GlassPanel>
-            </View>
-          )}
+              </>
+            )}
+          </View>
         </View>
       </Modal>
+
+      {/* BOTTOM NAVIGATION */}
+
+      <View style={styles.bottomBar}>
+        <BlurView intensity={55} tint="dark" style={styles.bottomInner}>
+          <Text style={styles.bottomActive}>⌂  HOME</Text>
+          <TouchableOpacity onPress={() => setMenuVisible(true)}>
+            <Text style={styles.bottomText}>◎  EXPLORE</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setProfileVisible(true)}>
+            <Text style={styles.bottomText}>◉  PROFILE</Text>
+          </TouchableOpacity>
+        </BlurView>
+      </View>
     </View>
   );
 }
 
-// STYLES
+// LIQUID CRIMSON DESIGN
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#08090E',
   },
-
-  redGlowTop: {
+  glowTop: {
     position: 'absolute',
     width: 330,
     height: 330,
@@ -885,8 +964,7 @@ const styles = StyleSheet.create({
     top: -190,
     right: -130,
   },
-
-  redGlowBottom: {
+  glowBottom: {
     position: 'absolute',
     width: 300,
     height: 300,
@@ -895,208 +973,122 @@ const styles = StyleSheet.create({
     bottom: 20,
     left: -210,
   },
-
-  redGlowSide: {
+  orbOne: {
     position: 'absolute',
-    width: 180,
-    height: 400,
-    borderRadius: 100,
-    backgroundColor: 'rgba(110,15,40,0.08)',
-    right: -150,
-    top: 350,
-  },
-
-  liquidOrbOne: {
-    position: 'absolute',
-    width: 220,
-    height: 220,
-    borderRadius: 120,
-    top: 240,
+    width: 210,
+    height: 210,
+    borderRadius: 110,
+    top: 250,
     right: -160,
-    overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,150,170,0.12)',
+    backgroundColor: 'rgba(210,35,70,0.035)',
   },
-
-  liquidOrbTwo: {
+  orbTwo: {
     position: 'absolute',
     width: 150,
     height: 150,
-    borderRadius: 90,
-    bottom: 190,
+    borderRadius: 80,
+    bottom: 180,
     left: -120,
-    overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,150,170,0.10)',
+    backgroundColor: 'rgba(210,35,70,0.035)',
   },
-
-  orbGradient: {
-    flex: 1,
-    borderRadius: 150,
-  },
-
   loginContent: {
-    flexGrow: 1,
-    paddingHorizontal: 27,
-    paddingTop: 60,
-    paddingBottom: 35,
+    flex: 1,
     justifyContent: 'center',
+    paddingHorizontal: 27,
   },
-
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-
   logo: {
-    width: 46,
-    height: 46,
+    width: 48,
+    height: 48,
     borderRadius: 17,
-    backgroundColor: '#E83D59',
+    backgroundColor: '#D93654',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#FF9BA8',
   },
-
+  logoSmall: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: '#D93654',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FF9BA8',
+  },
   logoText: {
-    color: '#FFFFFF',
-    fontSize: 29,
+    color: '#FFF',
+    fontSize: 30,
     fontWeight: '900',
   },
-
-  brandName: {
-    color: '#FFFFFF',
+  brand: {
+    color: '#FFF',
     fontSize: 16,
     fontWeight: '900',
     letterSpacing: 1.5,
   },
-
-  brandSubtitle: {
+  brandSub: {
     color: '#777986',
     fontSize: 8,
     fontWeight: '800',
     letterSpacing: 1.5,
     marginTop: 4,
   },
-
-  loginVisual: {
-    height: 270,
-    alignItems: 'center',
+  loginHero: {
+    height: 245,
     justifyContent: 'center',
+    alignItems: 'center',
     marginTop: 25,
   },
-
-  loginOrbOuter: {
-    position: 'absolute',
-    width: 245,
-    height: 245,
-    borderRadius: 130,
-    borderWidth: 1,
-    borderColor: 'rgba(255,120,145,0.18)',
-  },
-
-  loginOrbMiddle: {
-    position: 'absolute',
-    width: 195,
-    height: 195,
-    borderRadius: 110,
-    borderWidth: 1,
-    borderColor: 'rgba(255,150,170,0.23)',
-  },
-
-  loginOrbInner: {
-    width: 130,
-    height: 130,
+  heroOrb: {
+    width: 132,
+    height: 132,
     borderRadius: 48,
-    overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: 'rgba(255,210,220,0.7)',
-    elevation: 25,
-    shadowColor: '#FF405F',
-    shadowOpacity: 0.7,
-    shadowRadius: 30,
-    transform: [{ rotate: '-8deg' }],
-  },
-
-  loginOrbGradient: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#FFB3C0',
+    transform: [{ rotate: '-8deg' }],
+    elevation: 20,
   },
-
-  loginOrbText: {
-    color: '#FFFFFF',
-    fontSize: 78,
+  heroText: {
+    color: '#FFF',
+    fontSize: 80,
     fontWeight: '900',
   },
-
-  loginEyebrow: {
+  eyebrow: {
     color: '#FF8292',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '900',
-    letterSpacing: 2,
-    marginTop: 10,
+    letterSpacing: 1.7,
   },
-
   loginTitle: {
-    color: '#FFFFFF',
-    fontSize: 52,
+    color: '#FFF',
+    fontSize: 48,
+    lineHeight: 55,
     fontWeight: '900',
-    letterSpacing: -2.5,
-    lineHeight: 58,
-    marginTop: 16,
+    letterSpacing: -2,
+    marginTop: 13,
   },
-
   crimson: {
     color: '#FF647C',
   },
-
-  loginDescription: {
+  subtitle: {
     color: '#A5A3B1',
-    fontSize: 14,
-    lineHeight: 23,
-    marginTop: 15,
+    fontSize: 13,
+    lineHeight: 22,
+    marginTop: 10,
   },
-
-  glassOuter: {
-    overflow: 'hidden',
-    borderRadius: 25,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    backgroundColor: 'rgba(255,255,255,0.045)',
-  },
-
-  glassBlur: {
-    overflow: 'hidden',
-  },
-
-  glassGradient: {
-    padding: 19,
-    borderRadius: 25,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.13)',
-  },
-
-  loginCard: {
-    marginTop: 35,
-  },
-
-  loginCardTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  mutedText: {
-    color: '#9999A8',
-    fontSize: 12,
-    marginTop: 7,
-    marginBottom: 22,
-  },
-
-  signInButton: {
+  primaryButton: {
     height: 57,
     borderRadius: 17,
     backgroundColor: '#D93654',
@@ -1104,657 +1096,528 @@ const styles = StyleSheet.create({
     borderColor: '#FF8292',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 10,
-    shadowColor: '#FF405F',
-    shadowOpacity: 0.3,
-    shadowRadius: 15,
+    marginTop: 28,
   },
-
-  signInText: {
-    color: '#FFFFFF',
-    fontSize: 13,
+  primaryText: {
+    color: '#FFF',
+    fontSize: 12,
     fontWeight: '900',
   },
-
-  errorText: {
+  error: {
     color: '#FF8797',
-    fontSize: 12,
-    marginTop: 13,
     textAlign: 'center',
+    fontSize: 11,
+    marginTop: 12,
   },
-
-  dashboardContent: {
+  dashboard: {
     paddingHorizontal: 21,
     paddingTop: 55,
-    paddingBottom: 125,
+    paddingBottom: 145,
   },
-
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-  },
-
-  logoSmall: {
-    width: 40,
-    height: 40,
-    borderRadius: 15,
-    backgroundColor: '#D93654',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#FF9BA8',
+    marginBottom: 37,
   },
-
-  logoTextSmall: {
-    color: '#FFFFFF',
-    fontSize: 25,
-    fontWeight: '900',
-  },
-
   menuButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.075)',
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
     borderColor: 'rgba(255,140,160,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-
   menuDots: {
     color: '#FF8292',
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '900',
-    letterSpacing: 2,
     marginTop: -9,
   },
-
-  greetingSection: {
-    marginTop: 36,
-  },
-
-  greetingSmall: {
-    color: '#FF8292',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 2,
-  },
-
-  greetingTitle: {
-    color: '#FFFFFF',
+  greeting: {
+    color: '#FFF',
     fontSize: 35,
     fontWeight: '900',
-    letterSpacing: -1.5,
-    marginTop: 10,
+    marginTop: 9,
+    letterSpacing: -1,
   },
-
-  greetingSubtitle: {
-    color: '#A5A3B1',
-    fontSize: 13,
-    marginTop: 7,
-  },
-
-  messagesHeading: {
+  sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 39,
-    marginBottom: 19,
+    marginTop: 38,
+    marginBottom: 17,
   },
-
-  messagesTitle: {
-    color: '#FFFFFF',
-    fontSize: 29,
+  sectionTitle: {
+    color: '#FFF',
+    fontSize: 27,
     fontWeight: '900',
-    letterSpacing: -1,
   },
-
-  messagesSubtitle: {
+  sectionSub: {
     color: '#9693A0',
     fontSize: 11,
     marginTop: 5,
   },
-
-  newChatButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 17,
-    backgroundColor: '#D93654',
+  chatCount: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: 'rgba(220,50,80,0.2)',
     borderWidth: 1,
-    borderColor: '#FF8292',
+    borderColor: 'rgba(255,130,150,0.25)',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 8,
-    shadowColor: '#FF405F',
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
   },
-
-  newChatPlus: {
-    color: '#FFFFFF',
-    fontSize: 27,
-    fontWeight: '400',
-    marginTop: -2,
+  chatCountText: {
+    color: '#FF9BA8',
+    fontWeight: '900',
   },
-
-  searchGlass: {
+  searchBox: {
     minHeight: 57,
-    borderRadius: 19,
+    borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.065)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.15)',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 15,
+    paddingHorizontal: 14,
   },
-
   searchIcon: {
     color: '#FF8292',
-    fontSize: 28,
-    marginRight: 10,
+    fontSize: 27,
+    marginRight: 9,
   },
-
   searchInput: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    color: '#FFF',
     flex: 1,
+    fontSize: 12,
     paddingVertical: 13,
   },
-
   searchArrow: {
     color: '#FF8292',
-    fontSize: 19,
+    fontSize: 21,
     paddingHorizontal: 5,
   },
-
-  emptyChatArea: {
+  searchError: {
+    color: '#FF8797',
+    fontSize: 11,
+    marginTop: 10,
+  },
+  resultPanel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 13,
+    marginTop: 13,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,150,0.28)',
+    gap: 11,
+  },
+  avatar: {
+    width: 47,
+    height: 47,
+    borderRadius: 17,
+    backgroundColor: '#9F2945',
+    borderWidth: 1,
+    borderColor: '#FF9BA8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarSmall: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    backgroundColor: '#9F2945',
+    borderWidth: 1,
+    borderColor: '#FF9BA8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 11,
+  },
+  avatarLarge: {
+    width: 75,
+    height: 75,
+    borderRadius: 25,
+    backgroundColor: '#9F2945',
+    borderWidth: 1,
+    borderColor: '#FF9BA8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginTop: 10,
+  },
+  avatarLetter: {
+    color: '#FFF',
+    fontSize: 23,
+    fontWeight: '900',
+  },
+  resultName: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  resultId: {
+    color: '#FF8292',
+    fontSize: 10,
+    marginTop: 5,
+  },
+  startButton: {
+    backgroundColor: '#D93654',
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  startButtonText: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  chatList: {
+    marginTop: 12,
+  },
+  emptyArea: {
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingTop: 48,
-    paddingBottom: 43,
+    paddingVertical: 48,
   },
-
-  emptyOrbOuter: {
-    width: 154,
-    height: 154,
-    borderRadius: 80,
-    borderWidth: 1,
-    borderColor: 'rgba(255,130,150,0.22)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.025)',
-  },
-
-  emptyOrbMiddle: {
-    width: 120,
-    height: 120,
+  emptyOrb: {
+    width: 126,
+    height: 126,
     borderRadius: 65,
     borderWidth: 1,
-    borderColor: 'rgba(255,160,180,0.25)',
-    padding: 9,
-  },
-
-  emptyOrbInner: {
-    flex: 1,
-    borderRadius: 55,
+    borderColor: 'rgba(255,130,150,0.25)',
+    backgroundColor: 'rgba(255,255,255,0.025)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,180,195,0.35)',
   },
-
-  emptyChatIcon: {
+  emptySymbol: {
     color: '#FF9BA8',
-    fontSize: 42,
+    fontSize: 53,
   },
-
-  emptyChatTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
+  emptyTitle: {
+    color: '#FFF',
+    fontSize: 17,
     fontWeight: '900',
     textAlign: 'center',
-    marginTop: 27,
+    marginTop: 24,
   },
-
-  emptyChatDescription: {
+  emptyDescription: {
     color: '#9995A2',
-    fontSize: 12,
-    lineHeight: 20,
+    fontSize: 11,
+    lineHeight: 19,
     textAlign: 'center',
-    marginTop: 10,
-    maxWidth: 270,
+    marginTop: 9,
   },
-
-  findPeopleButton: {
-    marginTop: 23,
-    paddingHorizontal: 23,
-    paddingVertical: 14,
-    borderRadius: 15,
-    backgroundColor: '#D93654',
-    borderWidth: 1,
-    borderColor: '#FF8292',
+  chatItem: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.075)',
+    gap: 12,
   },
-
-  findPeopleText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.2,
+  chatItemInfo: {
+    flex: 1,
   },
-
-  identityStrip: {
-    borderRadius: 20,
+  chatPreview: {
+    color: '#9995A2',
+    fontSize: 11,
+    marginTop: 6,
+  },
+  chatArrow: {
+    color: '#FF8292',
+    fontSize: 25,
+  },
+  identityPanel: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 15,
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.055)',
+    borderWidth: 1,
     borderColor: 'rgba(255,120,145,0.25)',
+    marginTop: 18,
   },
-
-  identityStripInfo: {
-    flex: 1,
-  },
-
-  identityEyebrow: {
-    color: '#FF8292',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1.5,
-  },
-
   identityNumber: {
     color: '#FF8292',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '900',
+    marginTop: 8,
     letterSpacing: 1,
-    marginTop: 7,
   },
-
-  copySmallButton: {
-    paddingHorizontal: 15,
+  copyButton: {
+    paddingHorizontal: 14,
     paddingVertical: 11,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(255,130,146,0.35)',
-    backgroundColor: 'rgba(255,255,255,0.06)',
   },
-
-  copySmallText: {
+  copyText: {
     color: '#FF9BA8',
     fontSize: 9,
     fontWeight: '900',
     letterSpacing: 1,
   },
-
   footer: {
     color: '#555663',
     fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1.4,
     textAlign: 'center',
-    marginTop: 32,
+    letterSpacing: 1.2,
+    marginTop: 30,
   },
-
-  navigationWrapper: {
+  chatHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 17,
+    paddingTop: 53,
+    paddingBottom: 17,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.09)',
+  },
+  backButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  backText: {
+    color: '#FF9BA8',
+    fontSize: 34,
+    lineHeight: 37,
+  },
+  chatName: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  chatId: {
+    color: '#FF8292',
+    fontSize: 10,
+    marginTop: 4,
+  },
+  onlineDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#E85B75',
+  },
+  messageList: {
+    paddingHorizontal: 15,
+    paddingVertical: 20,
+    flexGrow: 1,
+    justifyContent: 'flex-end',
+  },
+  messageRow: {
+    flexDirection: 'row',
+    marginVertical: 5,
+  },
+  myMessageRow: {
+    justifyContent: 'flex-end',
+  },
+  theirMessageRow: {
+    justifyContent: 'flex-start',
+  },
+  messageBubble: {
+    maxWidth: '83%',
+    paddingHorizontal: 14,
+    paddingTop: 11,
+    paddingBottom: 7,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  myBubble: {
+    backgroundColor: 'rgba(190,35,70,0.65)',
+    borderColor: 'rgba(255,140,160,0.4)',
+    borderBottomRightRadius: 5,
+  },
+  theirBubble: {
+    backgroundColor: 'rgba(255,255,255,0.075)',
+    borderColor: 'rgba(255,255,255,0.13)',
+    borderBottomLeftRadius: 5,
+  },
+  messageText: {
+    color: '#FFF',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  messageMeta: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 5,
+  },
+  messageTime: {
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: 8,
+  },
+  readMark: {
+    color: '#FFB1BE',
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  chatEmpty: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  chatEmptySymbol: {
+    color: '#FF8292',
+    fontSize: 43,
+  },
+  chatEmptyTitle: {
+    color: '#FFF',
+    fontSize: 17,
+    fontWeight: '900',
+    marginTop: 13,
+  },
+  chatEmptyText: {
+    color: '#9995A2',
+    fontSize: 11,
+    marginTop: 7,
+    textAlign: 'center',
+  },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    paddingBottom: Platform.OS === 'android' ? 15 : 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.09)',
+    backgroundColor: 'rgba(8,9,14,0.92)',
+    gap: 9,
+  },
+  composerInput: {
+    flex: 1,
+    maxHeight: 110,
+    minHeight: 45,
+    color: '#FFF',
+    fontSize: 13,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.075)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.13)',
+  },
+  sendButton: {
+    width: 45,
+    height: 45,
+    borderRadius: 16,
+    backgroundColor: '#D93654',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FF8292',
+  },
+  sendText: {
+    color: '#FFF',
+    fontSize: 25,
+    fontWeight: '900',
+  },
+  bottomBar: {
     position: 'absolute',
-    bottom: 18,
-    left: 20,
-    right: 20,
-    borderRadius: 25,
+    bottom: 15,
+    left: 18,
+    right: 18,
+    borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.19)',
-    backgroundColor: 'rgba(25,15,23,0.55)',
-    elevation: 20,
-    shadowColor: '#FF405F',
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
+    borderColor: 'rgba(255,255,255,0.16)',
   },
-
-  navigation: {
+  bottomInner: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 8,
+    paddingVertical: 17,
   },
-
-  navItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 17,
-    gap: 4,
-  },
-
-  navItemActive: {
-    backgroundColor: 'rgba(220,50,80,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,130,150,0.19)',
-  },
-
-  navSymbol: {
-    color: '#8B8997',
-    fontSize: 21,
-  },
-
-  navSymbolActive: {
+  bottomActive: {
     color: '#FF8292',
+    fontSize: 10,
+    fontWeight: '900',
   },
-
-  navLabel: {
-    color: '#898795',
-    fontSize: 9,
-    fontWeight: '700',
-  },
-
-  navLabelActive: {
-    color: '#FF9BA8',
-    fontSize: 9,
+  bottomText: {
+    color: '#9995A2',
+    fontSize: 10,
     fontWeight: '800',
   },
-
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.78)',
     justifyContent: 'center',
-    paddingHorizontal: 19,
+    padding: 20,
   },
-
-  modalDismiss: {
-    ...StyleSheet.absoluteFillObject,
-  },
-
-  menuPosition: {
-    alignItems: 'flex-end',
-  },
-
-  centerModal: {
-    justifyContent: 'center',
-  },
-
-  menuPanel: {
-    width: '100%',
-    borderRadius: 27,
+  modalPanel: {
+    padding: 21,
+    borderRadius: 25,
+    backgroundColor: '#171018',
+    borderWidth: 1,
     borderColor: 'rgba(255,130,150,0.35)',
   },
-
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 18,
   },
-
-  modalEyebrow: {
+  closeText: {
+    color: '#FF9BA8',
+    fontSize: 28,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+  },
+  menuItemText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  comingSoon: {
     color: '#FF8292',
     fontSize: 8,
     fontWeight: '900',
-    letterSpacing: 1.7,
   },
-
-  modalTitle: {
-    color: '#FFFFFF',
-    fontSize: 21,
-    fontWeight: '900',
-    marginTop: 7,
-  },
-
-  closeButton: {
-    width: 35,
-    height: 35,
+  secondaryButton: {
+    padding: 14,
     borderRadius: 13,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  closeButtonText: {
-    color: '#FF9BA8',
-    fontSize: 24,
-    lineHeight: 27,
-  },
-
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.07)',
-  },
-
-  menuIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 15,
-    backgroundColor: 'rgba(230,50,80,0.17)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,140,160,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  menuIconText: {
-    color: '#FF8292',
-    fontSize: 22,
-  },
-
-  menuTextArea: {
-    flex: 1,
-    marginLeft: 13,
-  },
-
-  menuItemTitle: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '900',
-  },
-
-  menuItemDescription: {
-    color: '#9995A2',
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  menuArrow: {
-    color: '#FF8292',
-    fontSize: 24,
-    marginLeft: 8,
-  },
-
-  menuProfileButton: {
-    marginTop: 17,
-    paddingVertical: 15,
-    borderRadius: 14,
     backgroundColor: 'rgba(220,50,80,0.2)',
     borderWidth: 1,
-    borderColor: 'rgba(255,130,150,0.25)',
+    borderColor: 'rgba(255,130,150,0.3)',
     alignItems: 'center',
+    marginTop: 17,
   },
-
-  menuProfileText: {
-    color: '#FF9BA8',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.3,
-  },
-
-  profilePanel: {
-    width: '100%',
-    borderRadius: 27,
-    borderColor: 'rgba(255,130,150,0.35)',
-  },
-
-  profileAvatar: {
-    width: 75,
-    height: 75,
-    borderRadius: 27,
-    backgroundColor: '#B92B49',
-    borderWidth: 2,
-    borderColor: 'rgba(255,180,195,0.65)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginTop: 5,
-  },
-
-  profileAvatarText: {
-    color: '#FFFFFF',
-    fontSize: 34,
-    fontWeight: '900',
-  },
-
-  profileName: {
-    color: '#FFFFFF',
-    fontSize: 19,
-    fontWeight: '900',
-    textAlign: 'center',
-    marginTop: 13,
-  },
-
-  profileEmail: {
-    color: '#9995A2',
-    fontSize: 11,
-    textAlign: 'center',
-    marginTop: 5,
-  },
-
-  profileIdBox: {
-    marginTop: 23,
-    padding: 15,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0,0,0,0.22)',
+  dangerButton: {
+    padding: 14,
+    borderRadius: 13,
+    backgroundColor: 'rgba(150,30,50,0.25)',
     borderWidth: 1,
-    borderColor: 'rgba(255,130,150,0.2)',
-  },
-
-  profileTalkId: {
-    color: '#FF8292',
-    fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: 1,
+    borderColor: 'rgba(255,100,130,0.3)',
+    alignItems: 'center',
     marginTop: 10,
   },
-
-  profileIdActions: {
-    flexDirection: 'row',
-    gap: 9,
-    marginTop: 15,
-  },
-
-  identityButton: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 13,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,130,146,0.3)',
-    alignItems: 'center',
-  },
-
-  identityButtonText: {
-    color: '#FF9BA8',
-    fontSize: 10,
+  profileName: {
+    color: '#FFF',
+    textAlign: 'center',
+    fontSize: 18,
     fontWeight: '900',
-    letterSpacing: 1,
+    marginTop: 13,
   },
-
-  identityShare: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 13,
-    backgroundColor: '#D93654',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#FF8292',
-  },
-
-  identityShareText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-
-  signOutButton: {
-    height: 49,
-    borderRadius: 15,
-    backgroundColor: 'rgba(210,45,75,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,100,130,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 19,
-  },
-
-  signOutText: {
-    color: '#FF9BA8',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.3,
-  },
-
-  noticePanel: {
-    width: '100%',
-    borderRadius: 27,
-    borderColor: 'rgba(255,130,150,0.35)',
-  },
-
-  noticeSymbol: {
-    width: 58,
-    height: 58,
-    borderRadius: 20,
-    backgroundColor: 'rgba(230,50,80,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,140,160,0.3)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
+  profileEmail: {
+    color: '#9995A2',
+    textAlign: 'center',
+    fontSize: 11,
     marginTop: 5,
-  },
-
-  noticeSymbolText: {
-    color: '#FF9BA8',
-    fontSize: 30,
-  },
-
-  noticeTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '900',
-    textAlign: 'center',
-    marginTop: 20,
-  },
-
-  noticeDescription: {
-    color: '#AAA3AF',
-    fontSize: 12,
-    lineHeight: 21,
-    textAlign: 'center',
-    marginTop: 12,
-  },
-
-  noticeButton: {
-    marginTop: 23,
-    paddingVertical: 15,
-    borderRadius: 14,
-    backgroundColor: '#D93654',
-    borderWidth: 1,
-    borderColor: '#FF8292',
-    alignItems: 'center',
-  },
-
-  noticeButtonText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.3,
   },
 });
