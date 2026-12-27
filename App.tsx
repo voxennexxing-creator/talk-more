@@ -66,13 +66,19 @@ export default function App() {
         throw new Error('Google did not return an ID token.');
       }
 
-      const googleCredential =
-        GoogleAuthProvider.credential(idToken);
+      const { accessToken } = await GoogleSignin.getTokens();
 
-      await signInWithCredential(
-        getAuth(),
-        googleCredential
-      );
+if (!accessToken) {
+  throw new Error('Google access token is missing.');
+}
+
+const googleCredential =
+  GoogleAuthProvider.credential(idToken, accessToken);
+
+await signInWithCredential(
+  getAuth(),
+  googleCredential
+);
 
     } catch (err: any) {
       console.log('Google sign-in error:', err);
