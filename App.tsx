@@ -18,6 +18,13 @@ import {
   signInWithCredential,
   signOut,
 } from '@react-native-firebase/auth';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  setDoc,
+  runTransaction,
+} from '@react-native-firebase/firestore';
 
 import {
   GoogleSignin,
