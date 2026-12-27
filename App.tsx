@@ -9,8 +9,10 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
+    ScrollView,
   ActivityIndicator,
+  Modal,
+  FlatList,
 } from 'react-native';
 
 import {
@@ -20,10 +22,67 @@ import {
 } from '@react-native-firebase/auth';
 
 type Screen = 'welcome' | 'phone' | 'code' | 'verified';
+type Country = {
+  name: string;
+  flag: string;
+  dialCode: string;
+};
+
+const countries: Country[] = [
+  { name: 'Nigeria', flag: '🇳🇬', dialCode: '+234' },
+  { name: 'United States', flag: '🇺🇸', dialCode: '+1' },
+  { name: 'United Kingdom', flag: '🇬🇧', dialCode: '+44' },
+  { name: 'Canada', flag: '🇨🇦', dialCode: '+1' },
+  { name: 'Ghana', flag: '🇬🇭', dialCode: '+233' },
+  { name: 'South Africa', flag: '🇿🇦', dialCode: '+27' },
+  { name: 'Kenya', flag: '🇰🇪', dialCode: '+254' },
+  { name: 'Uganda', flag: '🇺🇬', dialCode: '+256' },
+  { name: 'Tanzania', flag: '🇹🇿', dialCode: '+255' },
+  { name: 'Rwanda', flag: '🇷🇼', dialCode: '+250' },
+  { name: 'Egypt', flag: '🇪🇬', dialCode: '+20' },
+  { name: 'Morocco', flag: '🇲🇦', dialCode: '+212' },
+  { name: 'India', flag: '🇮🇳', dialCode: '+91' },
+  { name: 'Pakistan', flag: '🇵🇰', dialCode: '+92' },
+  { name: 'Bangladesh', flag: '🇧🇩', dialCode: '+880' },
+  { name: 'China', flag: '🇨🇳', dialCode: '+86' },
+  { name: 'Japan', flag: '🇯🇵', dialCode: '+81' },
+  { name: 'South Korea', flag: '🇰🇷', dialCode: '+82' },
+  { name: 'Singapore', flag: '🇸🇬', dialCode: '+65' },
+  { name: 'Malaysia', flag: '🇲🇾', dialCode: '+60' },
+  { name: 'Indonesia', flag: '🇮🇩', dialCode: '+62' },
+  { name: 'Philippines', flag: '🇵🇭', dialCode: '+63' },
+  { name: 'Australia', flag: '🇦🇺', dialCode: '+61' },
+  { name: 'New Zealand', flag: '🇳🇿', dialCode: '+64' },
+  { name: 'Germany', flag: '🇩🇪', dialCode: '+49' },
+  { name: 'France', flag: '🇫🇷', dialCode: '+33' },
+  { name: 'Spain', flag: '🇪🇸', dialCode: '+34' },
+  { name: 'Italy', flag: '🇮🇹', dialCode: '+39' },
+  { name: 'Netherlands', flag: '🇳🇱', dialCode: '+31' },
+  { name: 'Belgium', flag: '🇧🇪', dialCode: '+32' },
+  { name: 'Switzerland', flag: '🇨🇭', dialCode: '+41' },
+  { name: 'Sweden', flag: '🇸🇪', dialCode: '+46' },
+  { name: 'Norway', flag: '🇳🇴', dialCode: '+47' },
+  { name: 'Ireland', flag: '🇮🇪', dialCode: '+353' },
+  { name: 'Portugal', flag: '🇵🇹', dialCode: '+351' },
+  { name: 'Turkey', flag: '🇹🇷', dialCode: '+90' },
+  { name: 'United Arab Emirates', flag: '🇦🇪', dialCode: '+971' },
+  { name: 'Saudi Arabia', flag: '🇸🇦', dialCode: '+966' },
+  { name: 'Qatar', flag: '🇶🇦', dialCode: '+974' },
+  { name: 'Israel', flag: '🇮🇱', dialCode: '+972' },
+  { name: 'Brazil', flag: '🇧🇷', dialCode: '+55' },
+  { name: 'Mexico', flag: '🇲🇽', dialCode: '+52' },
+  { name: 'Argentina', flag: '🇦🇷', dialCode: '+54' },
+  { name: 'Jamaica', flag: '🇯🇲', dialCode: '+1' },
+];
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('welcome');
   const [phone, setPhone] = useState('');
+    const [selectedCountry, setSelectedCountry] = useState<Country>(
+    countries[0]
+  );
+  const [countryModal, setCountryModal] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
   const [code, setCode] = useState('');
   const [confirmation, setConfirmation] = useState<any>(null);
   const [verifiedPhone, setVerifiedPhone] = useState('');
@@ -58,15 +117,20 @@ export default function App() {
     }
   };
 
-  const sendCode = async () => {
+    const sendCode = async () => {
     const digits = phone.replace(/\D/g, '');
+    const callingCodeDigits = selectedCountry.dialCode.replace(/\D/g, '');
 
-    if (digits.length !== 10) {
-      setError('Enter your 10-digit Nigerian mobile number.');
+    if (
+  digits.length < 6 ||
+  digits.length > 12 ||
+  digits.length + callingCodeDigits.length > 15
+) {
+      setError('Enter a valid phone number for the selected country.');
       return;
     }
 
-    const fullNumber = '+234' + digits;
+    const fullNumber = selectedCountry.dialCode + digits;
 
     setLoading(true);
     setError('');
@@ -253,19 +317,31 @@ export default function App() {
             <Text style={styles.fieldLabel}>PHONE NUMBER</Text>
 
             <View style={styles.phoneInput}>
-              <Text style={styles.countryCode}>🇳🇬 +234</Text>
-              <View style={styles.inputDivider} />
+              <TouchableOpacity
+  style={styles.countrySelector}
+  onPress={() => {
+    setCountrySearch('');
+    setCountryModal(true);
+  }}
+>
+  <Text style={styles.countryCode}>
+    {selectedCountry.flag} {selectedCountry.dialCode}⌄
+  </Text>
+</TouchableOpacity>
+
+<View style={styles.inputDivider} />
               <TextInput
-                style={styles.input}
-                placeholder="801 234 5678"
-                placeholderTextColor="#686B78"
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={phone}
-                onChangeText={value =>
-                  setPhone(value.replace(/\D/g, ''))
-                }
-              />
+  style={styles.input}
+  placeholder="Phone number"
+  placeholderTextColor="#686B78"
+  keyboardType="phone-pad"
+  maxLength={15}
+  value={phone}
+  onChangeText={value => {
+  setPhone(value.replace(/\D/g, ''));
+  setError('');
+}}
+  />
             </View>
 
             {error !== '' && (
@@ -273,10 +349,14 @@ export default function App() {
             )}
 
             <PrimaryButton
-              title="Send verification code  →"
-              onPress={sendCode}
-              disabled={loading || phone.length !== 10}
-            />
+  title="Send verification code  →"
+  onPress={sendCode}
+  disabled={
+    loading ||
+    phone.length < 6 ||
+    phone.length + selectedCountry.dialCode.replace(/\D/g, '').length > 15
+  }
+/>
 
             <Text style={styles.legal}>
               You may receive an SMS message. Standard
@@ -373,11 +453,85 @@ export default function App() {
             </Text>
           </View>
         )}
-      </ScrollView>
+            </ScrollView>
+
+      <Modal
+        visible={countryModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setCountryModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.countryModal}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Choose a country</Text>
+
+              <TouchableOpacity
+                onPress={() => setCountryModal(false)}
+              >
+                <Text style={styles.modalClose}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search country or calling code..."
+              placeholderTextColor="#777988"
+              value={countrySearch}
+              onChangeText={setCountrySearch}
+              autoCapitalize="none"
+            />
+
+            <FlatList
+              data={countries.filter(country => {
+                const query = countrySearch.trim().toLowerCase();
+const dialQuery = query.replace(/\D/g, '');
+
+                return (
+                  country.name.toLowerCase().includes(query) ||
+                  country.dialCode.replace(/\D/g, '').includes(dialQuery)
+                );
+              })}
+              keyExtractor={(item, index) =>
+                `${item.name}-${index}`
+              }
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={styles.countryRow}
+                  onPress={() => {
+                    setSelectedCountry(item);
+                    setPhone('');
+                    setError('');
+                    setCountryModal(false);
+                  }}
+                >
+                  <Text style={styles.countryFlag}>
+                    {item.flag}
+                  </Text>
+
+                  <Text style={styles.countryName}>
+                    {item.name}
+                  </Text>
+
+                  <Text style={styles.countryDial}>
+                    {item.dialCode}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              ListEmptyComponent={
+                <Text style={styles.emptyCountries}>
+                  No countries found.
+                </Text>
+              }
+            />
+          </View>
+        </View>
+      </Modal>
+
     </KeyboardAvoidingView>
   );
 }
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -660,5 +814,70 @@ const styles = StyleSheet.create({
     color: '#A69BFF',
     fontSize: 12,
     marginTop: 12,
+  },
+  countrySelector: {
+    justifyContent: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'flex-end',
+  },
+  countryModal: {
+    height: '78%',
+    backgroundColor: '#11131E',
+    borderTopLeftRadius: 25,
+    borderTopRightRadius: 25,
+    padding: 22,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  modalTitle: {
+    color: '#F7F6FF',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  modalClose: {
+    color: '#A69BFF',
+    fontSize: 22,
+    padding: 5,
+  },
+  searchInput: {
+    backgroundColor: '#202231',
+    borderRadius: 13,
+    padding: 15,
+    color: '#FFFFFF',
+    fontSize: 14,
+    marginBottom: 15,
+  },
+  countryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#282A38',
+  },
+  countryFlag: {
+    fontSize: 23,
+    marginRight: 13,
+  },
+  countryName: {
+    flex: 1,
+    color: '#F7F6FF',
+    fontSize: 14,
+  },
+  countryDial: {
+    color: '#A69BFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  emptyCountries: {
+    color: '#A2A2B1',
+    textAlign: 'center',
+    padding: 25,
   },
 });
