@@ -12,7 +12,20 @@
           "package_name": "com.talkmore.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "955387108426-0fu0h7atfpdbti5aaqn9d0834uibmk1h.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.talkmore.app",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAeuc5r07s-93PVD8VEdg8nsuoKGDtS7N4"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
