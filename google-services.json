@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "955387108426",
+    "project_id": "talk-more-9abd8",
+    "storage_bucket": "talk-more-9abd8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:955387108426:android:c41eb27ee2abdf15af5ab3",
+        "android_client_info": {
+          "package_name": "com.talkmore.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAeuc5r07s-93PVD8VEdg8nsuoKGDtS7N4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
