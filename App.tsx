@@ -9,7 +9,11 @@ import {
   StatusBar,
   ScrollView,
   ActivityIndicator,
+  Share,
+  Alert,
 } from 'react-native';
+
+import Clipboard from '@react-native-clipboard/clipboard';
 
 import {
   getAuth,
@@ -18,11 +22,11 @@ import {
   signInWithCredential,
   signOut,
 } from '@react-native-firebase/auth';
+
 import {
   getFirestore,
   doc,
   getDoc,
-  setDoc,
   runTransaction,
 } from '@react-native-firebase/firestore';
 
@@ -32,25 +36,152 @@ import {
 } from '@react-native-google-signin/google-signin';
 
 GoogleSignin.configure({
-  webClientId: '955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com',
+  webClientId:
+    '955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com',
 });
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
+  const [talkId, setTalkId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // CREATE PROFILE AND PERMANENT TALK ID
+  const createTalkMoreProfile = async (firebaseUser: any) => {
+    const db = getFirestore();
+    const userRef = doc(db, 'users', firebaseUser.uid);
+
+    const existingProfile = await getDoc(userRef);
+
+    if (existingProfile.exists()) {
+      const existingTalkId = existingProfile.data()?.talkId;
+
+      if (typeof existingTalkId === 'string') {
+        return existingTalkId;
+      }
+
+      throw new Error('Your existing profile has no valid Talk ID.');
+    }
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const number = Math.floor(
+        10000000 + Math.random() * 90000000
+      );
+
+      const newTalkId = `TM-${number}`;
+      const talkIdRef = doc(db, 'talkIds', newTalkId);
+
+      const result = await runTransaction(
+        db,
+        async transaction => {
+          const profile = await transaction.get(userRef);
+
+          if (profile.exists()) {
+            return profile.data()?.talkId || null;
+          }
+
+          const reservation = await transaction.get(talkIdRef);
+
+          if (reservation.exists()) {
+            return null;
+          }
+
+          transaction.set(talkIdRef, {
+            uid: firebaseUser.uid,
+          });
+
+          transaction.set(userRef, {
+            uid: firebaseUser.uid,
+            talkId: newTalkId,
+            displayName: firebaseUser.displayName || '',
+            email: firebaseUser.email || '',
+            photoURL: firebaseUser.photoURL || '',
+            createdAt: new Date().toISOString(),
+          });
+
+          return newTalkId;
+        }
+      );
+
+      if (result) {
+        return result;
+      }
+    }
+
+    throw new Error(
+      'Could not generate a unique Talk ID. Please try again.'
+    );
+  };
+
+  // COPY TALK ID
+  const handleCopyTalkId = () => {
+    if (!talkId) return;
+
+    Clipboard.setString(talkId);
+
+    Alert.alert(
+      'Talk ID copied',
+      `${talkId} has been copied to your clipboard.`
+    );
+  };
+
+  // SHARE TALK ID
+  const handleShareTalkId = async () => {
+    if (!talkId) return;
+
+    try {
+      await Share.share({
+        message:
+          `Find me on TALK MORE!\n\nMy Talk ID is: ${talkId}`,
+      });
+    } catch (err) {
+      Alert.alert(
+        'Unable to share',
+        'Please try again.'
+      );
+    }
+  };
+
+  // WATCH AUTHENTICATION AND CREATE PROFILE
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(
       getAuth(),
-      authenticatedUser => {
+      async authenticatedUser => {
         setUser(authenticatedUser);
+        setTalkId('');
+
+        if (!authenticatedUser) {
+          setProfileLoading(false);
+          return;
+        }
+
+        setProfileLoading(true);
+        setError('');
+
+        try {
+          const id = await createTalkMoreProfile(
+            authenticatedUser
+          );
+
+          setTalkId(id);
+        } catch (err: any) {
+          console.log('Profile creation error:', err);
+
+          setError(
+            err?.message ||
+            'Unable to create your TALK MORE profile.'
+          );
+        } finally {
+          setProfileLoading(false);
+        }
       }
     );
 
     return unsubscribe;
   }, []);
 
+  // GOOGLE SIGN-IN
   const handleGoogleSignIn = async () => {
     setLoading(true);
     setError('');
@@ -63,7 +194,6 @@ export default function App() {
       const response = await GoogleSignin.signIn();
 
       if (!isSuccessResponse(response)) {
-        setLoading(false);
         return;
       }
 
@@ -75,26 +205,33 @@ export default function App() {
 
       const { accessToken } = await GoogleSignin.getTokens();
 
-if (!accessToken) {
-  throw new Error('Google access token is missing.');
-}
+      if (!accessToken) {
+        throw new Error('Google access token is missing.');
+      }
 
-const googleCredential =
-  GoogleAuthProvider.credential(idToken, accessToken);
+      const googleCredential =
+        GoogleAuthProvider.credential(
+          idToken,
+          accessToken
+        );
 
-await signInWithCredential(
-  getAuth(),
-  googleCredential
-);
-
+      await signInWithCredential(
+        getAuth(),
+        googleCredential
+      );
     } catch (err: any) {
       console.log('Google sign-in error:', err);
 
-      if (err?.code === 'auth/account-exists-with-different-credential') {
+      if (
+        err?.code ===
+        'auth/account-exists-with-different-credential'
+      ) {
         setError(
           'This email is already connected to another sign-in method.'
         );
-      } else if (err?.code === 'auth/network-request-failed') {
+      } else if (
+        err?.code === 'auth/network-request-failed'
+      ) {
         setError(
           'Network error. Check your internet connection and try again.'
         );
@@ -109,6 +246,7 @@ await signInWithCredential(
     }
   };
 
+  // SIGN OUT
   const handleSignOut = async () => {
     setLoading(true);
     setError('');
@@ -263,8 +401,7 @@ await signInWithCredential(
             </Text>
 
             <Text style={styles.description}>
-              Your Google account is now connected
-              to TALK MORE.
+              Your TALK MORE account is being prepared.
             </Text>
 
             <View style={styles.profileCard}>
@@ -300,24 +437,70 @@ await signInWithCredential(
             </View>
 
             <View style={styles.nextCard}>
-              <Text style={styles.nextTitle}>What's next?</Text>
-
-              <Text style={styles.nextDescription}>
-                Your TALK MORE profile and unique Talk ID
-                will be created in the next development stage.
+              <Text style={styles.nextTitle}>
+                YOUR TALK ID
               </Text>
+
+              {profileLoading ? (
+                <View style={styles.loadingRow}>
+                  <ActivityIndicator color="#FF8292" />
+
+                  <Text style={styles.nextDescription}>
+                    Creating your TALK MORE profile...
+                  </Text>
+                </View>
+              ) : talkId ? (
+                <>
+                  <Text style={styles.talkId}>
+                    {talkId}
+                  </Text>
+
+                  <Text style={styles.nextDescription}>
+                    Your permanent TALK MORE identity.
+                    Share this ID so people can find you.
+                  </Text>
+
+                  <View style={styles.talkIdActions}>
+                    <TouchableOpacity
+                      style={styles.copyButton}
+                      onPress={handleCopyTalkId}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.copyButtonText}>
+                        COPY ID
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.shareButton}
+                      onPress={handleShareTalkId}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.shareButtonText}>
+                        SHARE ID
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <Text style={styles.nextDescription}>
+                  {error || 'Preparing your Talk ID. Please wait.'}
+                </Text>
+              )}
             </View>
 
             <TouchableOpacity
               style={styles.signOutButton}
               onPress={handleSignOut}
-              disabled={loading}
+              disabled={loading || profileLoading}
               activeOpacity={0.8}
             >
               {loading ? (
                 <ActivityIndicator color="#FF8292" />
               ) : (
-                <Text style={styles.signOutText}>Sign out</Text>
+                <Text style={styles.signOutText}>
+                  Sign out
+                </Text>
               )}
             </TouchableOpacity>
 
@@ -822,6 +1005,61 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 20,
     marginTop: 8,
+  },
+
+  talkId: {
+    color: '#FF8292',
+    fontSize: 25,
+    fontWeight: '900',
+    letterSpacing: 1.5,
+    marginTop: 13,
+  },
+
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 12,
+  },
+
+  talkIdActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 16,
+  },
+
+  copyButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,130,146,0.13)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,130,146,0.3)',
+    alignItems: 'center',
+  },
+
+  copyButtonText: {
+    color: '#FF8292',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+
+  shareButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: '#E83D59',
+    borderWidth: 1,
+    borderColor: '#FF8797',
+    alignItems: 'center',
+  },
+
+  shareButtonText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1,
   },
 
   signOutButton: {
