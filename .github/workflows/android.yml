@@ -29,9 +29,6 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Install Firebase packages
-        run: npx expo install expo-dev-client @react-native-firebase/app @react-native-firebase/auth
-
       - name: Generate Android project
         run: npx expo prebuild --platform android --clean
 
