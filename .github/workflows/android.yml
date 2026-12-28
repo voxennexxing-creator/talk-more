@@ -26,25 +26,35 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Restore Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: talk-more-debug-keystore-v1
+
       - name: Install dependencies
         run: npm install
 
       - name: Generate Android project
-        run: npx expo prebuild --platform android --clean
+        run: npx expo prebuild --platform android
+
+      - name: Check Android package ID
+        run: |
+          grep -n "applicationId" android/app/build.gradle
+
+      - name: Show Google Sign-In SHA fingerprints
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew signingReport
 
       - name: Build Android APK
         run: |
           cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease
-          
-      - name: Get Android signing fingerprints
-        run: |
-          cd android
-          ./gradlew signingReport
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: talk-more-android
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
