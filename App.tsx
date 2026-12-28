@@ -24,10 +24,8 @@ import {
 } from '@react-native-google-signin/google-signin';
 
 GoogleSignin.configure({
-  webClientId:
-    '955387108426-k9jafld40mklesmqi845ceum0j4pt10.apps.googleusercontent.com',
+  webClientId: '955387108426-k9jafld40mklesmqi845ceum0j4pt10n.apps.googleusercontent.com',
 });
-
 type Profile = {
   uid: string;
   talkId: string;
